@@ -1,16 +1,21 @@
 using BinaryVibrance.Vysara.Gallery;
 using BinaryVibrance.Vysara.Gallery.iOS;
 
+using Foundation;
+
 using UIKit;
 
 // The page the gallery opens at, by its key (text, controls, ...), as the Win32 host takes it:
 //   xcrun simctl launch <device> com.atomicblom.vysara.gallery --page <key>
-var at = Array.IndexOf(args, "--page");
-if (at >= 0 && at + 1 < args.Length)
+// The launch arguments come from the process itself: Main's args are empty for an app UIKit starts.
+var launch = NSProcessInfo.ProcessInfo.Arguments.Skip(1).ToArray();
+Console.WriteLine($"[vysara] Launched with: {string.Join(" ", launch)}");
+var at = Array.IndexOf(launch, "--page");
+if (at >= 0 && at + 1 < launch.Length)
 {
 	try
 	{
-		GalleryLaunch.Page = GalleryPages.Find(args[at + 1]).Key;
+		GalleryLaunch.Page = GalleryPages.Find(launch[at + 1]).Key;
 	}
 	catch (ArgumentException e)
 	{

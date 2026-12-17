@@ -16,8 +16,7 @@ internal sealed class GallerySceneDelegate : UIResponder, IUIWindowSceneDelegate
 	{
 		if (scene is not UIWindowScene windowScene)
 			return;
-		var controller = new UIViewController { View = new GalleryView(GalleryLaunch.Page) };
-		Window = new UIWindow(windowScene) { RootViewController = controller };
+		Window = new UIWindow(windowScene) { RootViewController = new GalleryViewController(GalleryLaunch.Page) };
 		Window.MakeKeyAndVisible();
 	}
 }
