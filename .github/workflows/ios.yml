@@ -46,6 +46,15 @@ jobs:
       - name: Build for the simulator
         run: dotnet build BinaryVibrance.Vysara.Gallery.iOS -c Release -r iossimulator-arm64
 
+      # An unsigned .ipa for a real iPad or iPhone: whoever installs it signs it, with their own Apple account (Sideloadly,
+      # AltStore). Kept with the pictures.
+      - name: Build the .ipa for a device
+        run: |
+          dotnet publish BinaryVibrance.Vysara.Gallery.iOS -c Release -r ios-arm64 -p:EnableCodeSigning=false
+          mkdir -p artifacts
+          find BinaryVibrance.Vysara.Gallery.iOS/bin -name '*.ipa' -exec cp {} artifacts/VysaraGallery-unsigned.ipa \;
+          ls -l artifacts/VysaraGallery-unsigned.ipa
+
       - name: Run each page in an iPad simulator
         run: |
           mkdir -p artifacts
