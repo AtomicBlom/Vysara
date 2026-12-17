@@ -1,0 +1,100 @@
+name: iOS
+
+# The gallery on an iPad: builds BinaryVibrance.Vysara.Gallery.iOS on a GitHub-hosted Mac, where Apple's toolchain is,
+# and starts it in an iPad simulator once per page, keeping a picture of each. The pages are drawn by the CPU rasterizer,
+# as on Windows, so this checks the iOS host and the libraries' runtime on iOS (HarfBuzz's native library among them),
+# not a GPU. A page that does not draw fails the run after every page has had its turn.
+on:
+  push:
+    branches: [main, ios-gallery]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The ios workload is made for one version of Xcode, so these move together, as in Kaldra's iOS workflow.
+  DOTNET_VERSION: '11.0.100'
+  WORKLOAD_VERSION: '11.0.100.1'
+  XCODE: /Applications/Xcode_27.2.app
+  APP_ID: com.atomicblom.vysara.gallery
+
+jobs:
+  gallery:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Choose Xcode
+        run: sudo xcode-select -s "$XCODE" && xcodebuild -version
+
+      - name: Install the ios workload
+        run: dotnet workload install ios --version "$WORKLOAD_VERSION"
+
+      - name: Build for the simulator
+        run: dotnet build BinaryVibrance.Vysara.Gallery.iOS -c Release -r iossimulator-arm64
+
+      - name: Run each page in an iPad simulator
+        run: |
+          mkdir -p artifacts
+          app=$(find BinaryVibrance.Vysara.Gallery.iOS/bin/Release/net11.0-ios/iossimulator-arm64 -name '*.app' -maxdepth 1)
+          test -n "$app"
+          ipad=$(xcrun simctl create vysara-ipad 'iPad (A16)')
+          xcrun simctl boot "$ipad"
+          xcrun simctl bootstatus "$ipad" -b
+          xcrun simctl install "$ipad" "$app"
+
+          # Each launch says which pages there are; the first one, with no page named, is the shell as it opens.
+          run_page() {
+            local name=$1; shift
+            local log="artifacts/$name.log"
+            xcrun simctl launch --console --terminate-running-process "$ipad" "$APP_ID" "$@" > "$log" 2>&1 &
+            local launched=$!
+            for _ in $(seq 60); do
+              grep -q 'Gallery drew its first frame' "$log" && break
+              kill -0 "$launched" 2>/dev/null || break
+              sleep 1
+            done
+            sleep 2
+            xcrun simctl io "$ipad" screenshot "artifacts/$name.png" || true
+            xcrun simctl terminate "$ipad" "$APP_ID" || true
+            wait "$launched" || true
+            if ! grep -q 'Gallery drew its first frame' "$log"; then
+              echo "::error::The gallery did not draw $name"
+              cat "$log"
+              return 1
+            fi
+          }
+
+          failed=""
+          run_page shell || failed="$failed shell"
+          pages=$(sed -nE 's/.*\[vysara\] Gallery pages: (.*)$/\1/p' artifacts/shell.log | head -1)
+          test -n "$pages"
+          for page in $pages; do
+            run_page "$page" --page "$page" || failed="$failed $page"
+          done
+          echo "Pages: $pages"
+          if [ -n "$failed" ]; then
+            echo "::error::Not drawn:$failed"
+            exit 1
+          fi
+
+      - name: Keep the pictures and the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vysara-gallery-ios
+          path: artifacts/
+          if-no-files-found: warn

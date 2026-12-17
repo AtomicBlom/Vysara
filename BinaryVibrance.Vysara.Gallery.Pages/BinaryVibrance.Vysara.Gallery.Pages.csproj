@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="BinaryVibrance.Vysara.Gallery" />
+    <InternalsVisibleTo Include="BinaryVibrance.Vysara.Gallery.iOS" />
     <InternalsVisibleTo Include="BinaryVibrance.Vysara.Tests" />
   </ItemGroup>
 

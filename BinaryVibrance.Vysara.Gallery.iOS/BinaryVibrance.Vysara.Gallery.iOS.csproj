@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The gallery on an iPhone or iPad: the pages and shell of BinaryVibrance.Vysara.Gallery.Pages, drawn by Vysara's CPU
+       software rasterizer as the Win32 host draws them, shown as a UIKit layer's image and driven by touch. No GPU API,
+       as on Windows. Built on a Mac with Xcode and the ios workload:
+           dotnet build BinaryVibrance.Vysara.Gallery.iOS -c Release -r iossimulator-arm64
+       Kept out of BinaryVibrance.Vysara.slnx so the Windows build never needs the ios workload. The Win32 host's page
+       option, given after the bundle id to simctl launch, opens the gallery at that page. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-ios</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <ApplicationId>com.atomicblom.vysara.gallery</ApplicationId>
+    <ApplicationTitle>Vysara Gallery</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <!-- BinaryVibrance.Vysara.Rasterizer builds as an executable for its own demo driver, and an iOS app is
+         self-contained: the app takes the rasterizer as the library it is to everything else. -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\BinaryVibrance.Vysara.Gallery.Pages\BinaryVibrance.Vysara.Gallery.Pages.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- HarfBuzz itself, for the gallery's text shaping: BinaryVibrance.Vysara.HarfBuzz brings the managed binding and
+         Windows' library alone. -->
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.iOS" />
+  </ItemGroup>
+
+</Project>
