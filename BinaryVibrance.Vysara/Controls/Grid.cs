@@ -4,7 +4,8 @@ namespace BinaryVibrance.Vysara.Controls;
 
 /// <summary>
 /// A row/column grid: Pixel tracks are fixed, Auto tracks size to their largest child, and
-/// Star tracks share the leftover space by weight after Pixel/Auto are subtracted. Children select a cell with the
+/// Star tracks share the leftover space by weight after Pixel/Auto are subtracted. Measured, a Star track desires its
+/// content, as in WinUI, so a grid that doesn't stretch is as large as what it holds. Children select a cell with the
 /// attached <see cref="RowProperty"/>/<see cref="ColumnProperty"/> and may span tracks with
 /// <see cref="RowSpanProperty"/>/<see cref="ColumnSpanProperty"/>. An empty definition list defaults to one Star
 /// track. Limitation: a spanning child does not drive Auto-track sizing (only single-cell children do).
@@ -77,7 +78,8 @@ public sealed class Grid : Panel
 		// fixed extent; a Star track, where its dimension has no Auto track and the grid is offered a finite extent, its
 		// proportional share of what the Pixel tracks leave, as WinUI measures it (so text in a plain grid wraps at the
 		// grid's width); otherwise an Auto or Star track is left unconstrained, so the child reports its content size (which
-		// sizes Auto/Star tracks, with Star taking its proportional share only at arrange).
+		// sizes Auto/Star tracks, with Star taking its proportional share only at arrange). Either way the grid desires its
+		// content (Desired), not the share it measured a Star cell at.
 		foreach (var child in Children.Items)
 		{
 			var ci = ClampIndex(GetColumn(child), cols.Length);
@@ -97,7 +99,7 @@ public sealed class Grid : Panel
 		var acrossWaited = WaitsForAuto(cols, available.Width);
 		var downWaited = WaitsForAuto(rows, available.Height);
 		if (!acrossWaited && !downWaited)
-			return new Size(Sum(_colSizes), Sum(_rowSizes));
+			return new Size(Desired(cols, _colSizes, horizontal: true), Desired(rows, _rowSizes, horizontal: false));
 		var again = false;
 		foreach (var child in Children.Items)
 		{
@@ -117,7 +119,8 @@ public sealed class Grid : Panel
 			ResolveTracks(cols, available.Width, horizontal: true, ref _colSizes);
 			ResolveTracks(rows, available.Height, horizontal: false, ref _rowSizes);
 		}
-		return new Size(Sum(_colSizes), Sum(_rowSizes));
+
+		return new Size(Desired(cols, _colSizes, horizontal: true), Desired(rows, _rowSizes, horizontal: false));
 	}
 
 	protected override Size ArrangeOverride(Size finalSize)
@@ -195,6 +198,57 @@ public sealed class Grid : Panel
 		}
 	}
 
+	// What one axis desires: a Pixel track its length, an Auto track its content, and a Star track its content too, as
+	// WinUI's Grid desires: its largest single-cell child, and what a child spanning it needs beyond what the tracks it
+	// spans already hold, shared among the Star tracks there by weight. Not a Star track's share of the extent offered,
+	// which only arrange hands out: so a grid that doesn't stretch (one centred in its slot) is as large as what it
+	// holds, and one that stretches still fills its slot.
+	private float Desired(ReadOnlySpan<GridLength> defs, float[] sizes, bool horizontal)
+	{
+		var content = Extents(defs.Length, horizontal);
+		var stars = false;
+		for (var i = 0; i < defs.Length; i++)
+		{
+			if (defs[i].IsStar)
+				stars = true;
+			else
+				content[i] = sizes[i];
+		}
+
+		if (stars)
+		{
+			foreach (var child in Children.Items)
+			{
+				var span = horizontal ? GetColumnSpan(child) : GetRowSpan(child);
+				if (span <= 1)
+					continue;
+				var start = ClampIndex(horizontal ? GetColumn(child) : GetRow(child), defs.Length);
+				var end = Math.Min(defs.Length, start + span);
+				float held = 0f, weight = 0f;
+				for (var i = start; i < end; i++)
+				{
+					held += content[i];
+					if (defs[i].IsStar)
+						weight += defs[i].Value;
+				}
+
+				var needed = (horizontal ? child.DesiredSize.Width : child.DesiredSize.Height) - held;
+				if (needed <= 0f || weight <= 0f)
+					continue;
+				for (var i = start; i < end; i++)
+				{
+					if (defs[i].IsStar)
+						content[i] += needed * defs[i].Value / weight;
+				}
+			}
+		}
+
+		var sum = 0f;
+		foreach (var extent in content)
+			sum += extent;
+		return sum;
+	}
+
 	// Whether an axis sizes any track to its content: an Auto track, or a Star track under an infinite constraint.
 	private static bool NeedsExtents(ReadOnlySpan<GridLength> defs, bool finite)
 	{
@@ -207,8 +261,9 @@ public sealed class Grid : Panel
 	// Max desired extent of the single-cell children in each track, in one walk over the children. Children were
 	// measured once in MeasureOverride (Auto/Star cells unconstrained), so this only reads DesiredSize. Spanning
 	// children are excluded — a span's desired size is not distributed across its Auto tracks (documented) — and so is
-	// a child whose row or column is out of range, though it is arranged in the nearest track.
-	private ReadOnlySpan<float> Extents(int tracks, bool horizontal)
+	// a child whose row or column is out of range, though it is arranged in the nearest track. The span is the grid's
+	// one scratch buffer, which Desired writes over.
+	private Span<float> Extents(int tracks, bool horizontal)
 	{
 		if (_extents.Length < tracks)
 			_extents = new float[tracks];
@@ -282,8 +337,6 @@ public sealed class Grid : Panel
 	}
 
 	private static int ClampIndex(int value, int length) => Math.Clamp(value, 0, length - 1);
-
-	private static float Sum(float[] a) { float s = 0f; foreach (var v in a) s += v; return s; }
 
 	// Each track's offset from the grid's origin: the sum of the tracks before it.
 	private static void Offsets(float[] sizes, ref float[] offsets)
