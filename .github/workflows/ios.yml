@@ -1,0 +1,127 @@
+name: iOS
+
+# The gallery on an iPad and an iPhone: builds BinaryVibrance.Vysara.Gallery.iOS on a GitHub-hosted Mac, where Apple's
+# toolchain is, and starts it in an iPad simulator and an iPhone simulator once per page, keeping a picture of each. The
+# pages are drawn by the CPU rasterizer, as on Windows, so this checks the iOS host and the libraries' runtime on iOS
+# (HarfBuzz's native library among them), not a GPU. A page that does not draw, or draws another page than the one asked
+# for, fails the run after every page has had its turn. Warnings are errors, MSBuild's included, as in the CI workflow.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The ios workload is made for one version of Xcode, so these move together, as in Kaldra's iOS workflow.
+  DOTNET_VERSION: '11.0.100'
+  WORKLOAD_VERSION: '11.0.100.1'
+  XCODE: /Applications/Xcode_27.2.app
+  APP_ID: com.atomicblom.vysara.gallery
+
+jobs:
+  gallery:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Choose Xcode
+        run: sudo xcode-select -s "$XCODE" && xcodebuild -version
+
+      - name: Install the ios workload
+        run: dotnet workload install ios --version "$WORKLOAD_VERSION"
+
+      - name: Build for the simulator
+        id: build
+        run: dotnet build BinaryVibrance.Vysara.Gallery.iOS -c Release -r iossimulator-arm64 -p:MSBuildTreatWarningsAsErrors=true
+
+      - name: Run each page in an iPad and an iPhone simulator
+        run: |
+          mkdir -p artifacts
+          app=$(find BinaryVibrance.Vysara.Gallery.iOS/bin/Release/net11.0-ios/iossimulator-arm64 -name '*.app' -maxdepth 1)
+          test -n "$app"
+          # The newest iPhone that is no Pro, Plus or Max, whose name moves on with Xcode's. The shell lays out narrow on it,
+          # clear of its camera cutout and home indicator.
+          iphone=$(xcrun simctl list devicetypes | sed -nE 's/^(iPhone [0-9]+) \(.*/\1/p' | sort -n -k2 | tail -1)
+          test -n "$iphone"
+
+          # Each launch says which pages there are, and which page it drew first. The first launch, with no page named,
+          # is the shell as it opens, whichever page that is; each launch after it must draw the page it names.
+          run_page() {
+            local device=$1 name=$2 drew="Gallery drew its first frame of the $3"; shift 3
+            local log="artifacts/$name.log"
+            xcrun simctl launch --console --terminate-running-process "$device" "$APP_ID" "$@" > "$log" 2>&1 &
+            local launched=$!
+            for _ in $(seq 60); do
+              grep -qF "$drew" "$log" && break
+              kill -0 "$launched" 2>/dev/null || break
+              sleep 1
+            done
+            sleep 2
+            xcrun simctl io "$device" screenshot "artifacts/$name.png" || true
+            xcrun simctl terminate "$device" "$APP_ID" || true
+            wait "$launched" || true
+            if ! grep -qF "$drew" "$log"; then
+              echo "::error::The gallery did not draw $name"
+              cat "$log"
+              return 1
+            fi
+          }
+
+          # The shell and then every page on a new simulator of the type named, each picture and log named for it.
+          run_device() {
+            local label=$1 type=$2 device pages
+            device=$(xcrun simctl create "vysara-$label" "$type")
+            xcrun simctl boot "$device"
+            xcrun simctl bootstatus "$device" -b
+            xcrun simctl install "$device" "$app"
+            run_page "$device" "$label-shell" '' || failed="$failed $label-shell"
+            pages=$(sed -nE 's/.*\[vysara\] Gallery pages: (.*)$/\1/p' "artifacts/$label-shell.log" | head -1)
+            if [ -z "$pages" ]; then
+              echo "::error::The gallery did not list its pages on the $type"
+              failed="$failed $label-pages"
+            fi
+            for page in $pages; do
+              run_page "$device" "$label-$page" "$page page" --page "$page" || failed="$failed $label-$page"
+            done
+            echo "$type: $pages"
+            xcrun simctl shutdown "$device" || true
+          }
+
+          failed=""
+          run_device ipad 'iPad (A16)'
+          run_device iphone "$iphone"
+          if [ -n "$failed" ]; then
+            echo "::error::Not drawn:$failed"
+            exit 1
+          fi
+
+      # An unsigned .ipa for a real iPad or iPhone: whoever installs it signs it, with their own Apple account (Sideloadly,
+      # AltStore). Kept with the pictures. Made after the pages have run, and whether or not they all drew, so a failed
+      # publish never costs the pictures and a failed page never costs the .ipa.
+      - name: Build the .ipa for a device
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          dotnet publish BinaryVibrance.Vysara.Gallery.iOS -c Release -r ios-arm64 -p:EnableCodeSigning=false -p:MSBuildTreatWarningsAsErrors=true
+          mkdir -p artifacts
+          find BinaryVibrance.Vysara.Gallery.iOS/bin -name '*.ipa' -exec cp {} artifacts/VysaraGallery-unsigned.ipa \;
+          ls -l artifacts/VysaraGallery-unsigned.ipa
+
+      - name: Keep the pictures and the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vysara-gallery-ios
+          path: artifacts/
+          if-no-files-found: warn

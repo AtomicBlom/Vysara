@@ -68,7 +68,7 @@ The **core `BinaryVibrance.Vysara` runtime depends on `StbImageSharp` alone** (t
 | `BinaryVibrance.Vysara.SourceGen` | Roslyn `IIncrementalGenerator` (`netstandard2.0`), ships as an analyzer | yes |
 | `BinaryVibrance.Vysara.Tests` | headless unit + source-gen snapshot tests (TUnit + Shouldly), no GPU | yes |
 | `BinaryVibrance.Vysara.Rasterizer` | a CPU software rasterizer — the byte-identical oracle for compositor/group-opacity tests | test-only |
-| `BinaryVibrance.Vysara.HarfBuzz` | HarfBuzzSharp text shaper (an `ITextShaper`); native assets currently Win32-only | satellite |
+| `BinaryVibrance.Vysara.HarfBuzz` | HarfBuzzSharp text shaper (an `ITextShaper`); carries Win32's native assets, and an app on another platform adds that platform's package (the iOS gallery adds `HarfBuzzSharp.NativeAssets.iOS`) | satellite |
 | `BinaryVibrance.Vysara.Diagnostics.Endpoint` | the pipe and assembly loader a RoseMCP host loads a tap through, compiled from the `external/RoseMcp.Tap` submodule; a game starts it in its debug builds | satellite |
 | `BinaryVibrance.Vysara.RoseTap` | Vysara's RoseMCP tap, loaded into a running game through the endpoint; reaches Vysara through `Diagnostics` alone | satellite |
 | `BinaryVibrance.Vysara.Tests.DiagnosticsOff` | the configuration a game ships with: `BinaryVibrance.Vysara.Diagnostics.Enabled` unset, in a process of its own | yes |
@@ -76,6 +76,7 @@ The **core `BinaryVibrance.Vysara` runtime depends on `StbImageSharp` alone** (t
 | `BinaryVibrance.Vysara.Text.Tool` | bake tool (`vysara-msdf`) driving `BinaryVibrance.Vysara.Text`; `build/Vysara.Fonts.targets` runs it for an app that opts in | opt-in |
 | `BinaryVibrance.Vysara.Gallery.Pages` | the gallery: its shell, one XAML page per feature area, and the renderer that draws them through `BinaryVibrance.Vysara.Rasterizer`; each page and the shell are drawn headlessly and compared with their golden images (`BinaryVibrance.Vysara.Tests/Goldens/Gallery/`) | tested |
 | `BinaryVibrance.Vysara.Gallery` | the Win32 window that shows the gallery (`--page <key>`), and its headless captures (`--capture`, `--capture-pages <dir>`) and self-tests | standalone |
+| `BinaryVibrance.Vysara.Gallery.iOS` | the gallery on an iPhone or iPad (`--page <key>` after the bundle id): the same shell and pages, drawn by the rasterizer into a UIKit view's image and driven by touch, a hardware keyboard and the on-screen keyboard (UIKeyInput, up while a text field has focus, the page stopping above it); the shell keeps to the safe area, and on a phone hides its list (`GalleryShell.Narrow`). Built on a Mac with the `ios` workload, outside `BinaryVibrance.Vysara.slnx`, by the iOS workflow, which opens every page in an iPad and an iPhone simulator | standalone |
 
 ### Text: atlas generation and shaping
 Text is **glyph-id-keyed MTSDF**, generated natively and shaped behind a swappable seam — both halves chosen to stay cross-platform, dependency-light, and NativeAOT-clean.

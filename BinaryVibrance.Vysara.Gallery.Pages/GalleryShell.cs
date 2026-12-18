@@ -35,6 +35,23 @@ internal sealed partial class GalleryShell : IGalleryView
 	/// <summary>The page shown.</summary>
 	public GalleryPage Page { get; private set; } = GalleryPages.All[0];
 
+	/// <summary>
+	/// Whether the shell is laid out for a narrow screen, a phone's: the list down the left is hidden, the View menu still
+	/// listing the pages, and the page takes the whole width and scrolls across as well as down, so a page wider than the
+	/// screen is panned rather than cut off. False, the desktop layout, unless the host sets it.
+	/// </summary>
+	public bool Narrow
+	{
+		get => Sidebar.Visibility == Visibility.Collapsed;
+		set
+		{
+			Sidebar.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+			Grid.SetColumn(PageHost, value ? 0 : 1);
+			Grid.SetColumnSpan(PageHost, value ? 2 : 1);
+			PageHost.HorizontalScrollBarVisibility = value ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+		}
+	}
+
 	/// <summary>Show the page <paramref name="key"/> names; an unknown key throws, listing the keys there are.</summary>
 	public void Show(string key)
 	{

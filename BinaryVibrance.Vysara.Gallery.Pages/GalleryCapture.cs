@@ -26,11 +26,13 @@ internal sealed record GalleryCapture(int Width, int Height, byte[] Rgba)
 
 	/// <summary>The whole gallery, its shell showing <paramref name="page"/> (or the first page), at a window's
 	/// size. <paramref name="then"/>, when given, acts on the shell after its first frame, laid out in its window, as
-	/// a user would: opening a menu, say.</summary>
-	public static GalleryCapture Shell(string? page, int pixelWidth, int pixelHeight, float scale = 1f, int frames = 1, Action<GalleryShell>? then = null)
+	/// a user would: opening a menu, say. <paramref name="safeArea"/> and <paramref name="narrow"/> lay it out as a phone's
+	/// host does (<see cref="GalleryRenderer.SafeAreaInsets"/>, <see cref="GalleryShell.Narrow"/>).</summary>
+	public static GalleryCapture Shell(string? page, int pixelWidth, int pixelHeight, float scale = 1f, int frames = 1, Action<GalleryShell>? then = null,
+		Thickness safeArea = default, bool narrow = false)
 	{
-		var shell = new GalleryShell(page);
-		using var renderer = new GalleryRenderer(shell) { Scale = scale };
+		var shell = new GalleryShell(page) { Narrow = narrow };
+		using var renderer = new GalleryRenderer(shell) { Scale = scale, SafeAreaInsets = safeArea };
 		return new(pixelWidth, pixelHeight, Frames(renderer, pixelWidth, pixelHeight, frames, then is null ? null : () => then(shell)));
 	}
 
