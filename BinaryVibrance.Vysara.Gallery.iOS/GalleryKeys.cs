@@ -42,6 +42,7 @@ internal sealed class GalleryKeys(GalleryRenderer renderer)
 			{
 				known = true;
 				_held[(int)key] = true;
+				// UIKit sends a held key once, with no repeats: https://github.com/AtomicBlom/Vysara/issues/127
 				renderer.QueueKey(new KeyInput(key, Down: true, Repeat: false, modifiers, Micros(press.Timestamp)));
 			}
 			// Command and Control make a key a shortcut, which types nothing, as on the desktop.
@@ -104,7 +105,8 @@ internal sealed class GalleryKeys(GalleryRenderer renderer)
 	/// <summary>The keyboard's delete key, as Backspace.</summary>
 	public void DeleteBackward() => Tap(VirtualKey.Back);
 
-	// A key the text system typed, pressed and let go at once, unless a hardware keyboard holds it: that press sent it.
+	// A key the text system typed, pressed and let go at once, unless a hardware keyboard holds it: that press sent it. If the
+	// text system repeats a held key, this drops the repeats: https://github.com/AtomicBlom/Vysara/issues/127
 	private void Tap(VirtualKey key)
 	{
 		if (_held[(int)key])
@@ -166,8 +168,8 @@ internal sealed class GalleryKeys(GalleryRenderer renderer)
 		_ => VirtualKey.None,
 	};
 
-	// Command is the Windows key's counterpart, as Kaldra's iOS host takes it (Super): not Control, so a shortcut held with
-	// it is not one of Vysara's Control shortcuts.
+	// Command is the Windows key's counterpart, as Kaldra's iOS host takes it (Super), and not Control, so the two stay apart.
+	// Command for Vysara's shortcuts on an Apple keyboard: https://github.com/AtomicBlom/Vysara/issues/125
 	private static ModifierKeys ToModifiers(UIKeyModifierFlags flags) =>
 		((flags & UIKeyModifierFlags.Shift) != 0 ? ModifierKeys.Shift : ModifierKeys.None)
 		| ((flags & UIKeyModifierFlags.Control) != 0 ? ModifierKeys.Control : ModifierKeys.None)

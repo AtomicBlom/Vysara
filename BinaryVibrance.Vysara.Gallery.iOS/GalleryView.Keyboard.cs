@@ -11,8 +11,8 @@ namespace BinaryVibrance.Vysara.Gallery.iOS;
 // The keyboards. While a text field has focus the view is the first responder, which brings the on-screen keyboard up, and
 // takes what it types (UIKeyInput). The keyboard covers the bottom of the view, which keeps its size, and the shell's page
 // stops above it (GalleryRenderer.InputPaneHeight). A hardware keyboard's keys come to the view as presses while it is the
-// first responder, and to its controller otherwise. The gallery's text fields take committed characters only, so there is
-// no input method's marked text here (UITextInput) for one to compose in.
+// first responder, and to its controller otherwise. The view takes committed characters, as Vysara's text input does; an
+// input method's marked text (UITextInput): https://github.com/AtomicBlom/Vysara/issues/129
 internal sealed partial class GalleryView : IUIKeyInput
 {
 	// Whether a text field has focus: only then may the view be the first responder, so nothing else brings the keyboard up.

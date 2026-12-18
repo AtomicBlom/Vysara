@@ -49,6 +49,7 @@ internal sealed partial class GalleryView : UIKit.UIView
 
 	public GalleryView(string? page) : base(CGRect.Empty)
 	{
+		// No Quit, as an iOS app doesn't quit itself: https://github.com/AtomicBlom/Vysara/issues/126
 		_shell = new GalleryShell(page);
 		_renderer = new GalleryRenderer(_shell);
 		Keys = new GalleryKeys(_renderer);
@@ -113,7 +114,8 @@ internal sealed partial class GalleryView : UIKit.UIView
 		_lastKey = key;
 		_renderer.PresentTo(_bgra, forceFull: resized || !_drawn);
 
-		// The layer keeps the image after this returns while the buffer is drawn into again, so the image takes a copy.
+		// The layer keeps the image after this returns while the buffer is drawn into again, so the image takes a copy. Its
+		// cost on a device: https://github.com/AtomicBlom/Vysara/issues/128
 		using var bytes = NSData.FromArray(_bgra);
 		using var provider = new CGDataProvider(bytes);
 		using var image = new CGImage(width, height, 8, 32, width * 4, _srgb,
