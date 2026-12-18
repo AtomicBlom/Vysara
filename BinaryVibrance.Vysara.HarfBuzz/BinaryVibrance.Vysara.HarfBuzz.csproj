@@ -10,7 +10,8 @@
     Optional HarfBuzz shaping backend for Vysara: a HarfBuzzTextShaper : ITextShaper. Kept in its own project so
     Vysara core stays dependency-light (only StbImageSharp) and NativeAOT-clean; a consumer references this package
     only when it wants real shaping. Native HarfBuzz binaries come from the per-RID NativeAssets packages — Win32
-    here (covers win-x64/arm64); add HarfBuzzSharp.NativeAssets.{Linux,macOS} for those platforms.
+    here (covers win-x64/arm64); an app on another platform adds that platform's package
+    (HarfBuzzSharp.NativeAssets.{Linux,macOS,iOS}), as BinaryVibrance.Vysara.Gallery.iOS adds iOS's.
   -->
   <ItemGroup>
     <ProjectReference Include="..\BinaryVibrance.Vysara\BinaryVibrance.Vysara.csproj" />

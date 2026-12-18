@@ -4,7 +4,7 @@
   <Import Project="..\build\Vysara.props" />
 
   <!-- The gallery's pages, its shell and the renderer that draws them through Vysara's CPU rasterizer, with no window:
-       the Win32 host (BinaryVibrance.Vysara.Gallery) shows them, and BinaryVibrance.Vysara.Tests renders each page and compares it with its golden
+       the Win32 host (BinaryVibrance.Vysara.Gallery) and the iOS one (BinaryVibrance.Vysara.Gallery.iOS) show them, and BinaryVibrance.Vysara.Tests renders each page and compares it with its golden
        image, so the gallery the window shows is the one the tests check. -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
