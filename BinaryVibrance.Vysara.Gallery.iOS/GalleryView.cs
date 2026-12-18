@@ -20,6 +20,14 @@ namespace BinaryVibrance.Vysara.Gallery.iOS;
 /// </summary>
 internal sealed class GalleryView : UIKit.UIView
 {
+	// The most one frame moves the gallery's time on. The time the app spent off the screen, or a stall, is not a frame's
+	// step (Kaldra's iOS host doesn't count it either), so animations carry on from where they were.
+	private const double MaxStep = 0.1;
+
+	// Where a touch the system takes is let go: off the surface, so nothing is under it.
+	private static readonly Vector2 Away = new(-1f, -1f);
+
+	private readonly GalleryShell _shell;
 	private readonly GalleryRenderer _renderer;
 	private readonly Stopwatch _clock = Stopwatch.StartNew();
 	private readonly CGColorSpace _srgb = CGColorSpace.CreateSrgb()
@@ -30,10 +38,13 @@ internal sealed class GalleryView : UIKit.UIView
 	private int _height;
 	private long _lastKey;
 	private bool _drawn;
+	private double _lastClock;
+	private double _seconds;
 
 	public GalleryView(string? page) : base(CGRect.Empty)
 	{
-		_renderer = new GalleryRenderer(new GalleryShell(page));
+		_shell = new GalleryShell(page);
+		_renderer = new GalleryRenderer(_shell);
 		BackgroundColor = UIColor.Black;
 		MultipleTouchEnabled = false;
 		// The image is the view's size in pixels, so nothing is resampled.
@@ -60,6 +71,10 @@ internal sealed class GalleryView : UIKit.UIView
 
 	private void Tick()
 	{
+		var clock = _clock.Elapsed.TotalSeconds;
+		_seconds += Math.Min(clock - _lastClock, MaxStep);
+		_lastClock = clock;
+
 		var scale = PixelScale;
 		var width = (int)Math.Round(Bounds.Width * scale);
 		var height = (int)Math.Round(Bounds.Height * scale);
@@ -74,7 +89,7 @@ internal sealed class GalleryView : UIKit.UIView
 		}
 
 		_renderer.Scale = scale;
-		var key = _renderer.Compose(width, height, _clock.Elapsed.TotalSeconds);
+		var key = _renderer.Compose(width, height, _seconds);
 		if (!resized && _drawn && key == _lastKey)
 			return;
 		_lastKey = key;
@@ -90,7 +105,8 @@ internal sealed class GalleryView : UIKit.UIView
 		if (!_drawn)
 		{
 			_drawn = true;
-			Console.WriteLine($"[vysara] Gallery drew its first frame, {width}x{height} at {scale}x");
+			// The page it names is the one shown, so a launch asked for a page can be checked against it
+			Console.WriteLine($"[vysara] Gallery drew its first frame of the {_shell.Page.Key} page, {width}x{height} at {scale}x");
 		}
 	}
 
@@ -115,7 +131,11 @@ internal sealed class GalleryView : UIKit.UIView
 			_renderer.QueuePointer(PointerInput.Release(at, device: PointerDeviceType.Touch));
 	}
 
-	public override void TouchesCancelled(NSSet touches, UIEvent? evt) => TouchesEnded(touches, evt);
+	// The system took the touch (an edge swipe, an alert). It is let go off the surface, with no move there first: what it
+	// was over sees it leave before the release, so a button it pressed doesn't click and a list item doesn't take it, and a
+	// slider it drags stops where it was rather than following it off the edge.
+	public override void TouchesCancelled(NSSet touches, UIEvent? evt) =>
+		_renderer.QueuePointer(PointerInput.Release(Away, device: PointerDeviceType.Touch));
 
 	// The touch's position in the rendered image's pixels.
 	private Vector2? Position(NSSet touches)
