@@ -42,8 +42,11 @@ on purpose, write its golden again with `VYSARA_GOLDEN_UPDATE=1 dotnet run --pro
 the new image before committing it.
 
 `BinaryVibrance.Vysara.Gallery.iOS` shows the same gallery on an iPhone or iPad: the same rasterizer draws it, a UIKit view shows
-the pixels, and touches drive it. It builds on a Mac with Xcode and the `ios` workload, and stays out of `BinaryVibrance.Vysara.slnx`
-so the Windows build never needs them. The page option goes after the bundle id:
+the pixels, and touches and the keyboards drive it: a hardware keyboard's keys, and the on-screen keyboard while a text field has
+focus, the page stopping above it. The shell keeps clear of the camera cutout, the rounded corners and the home indicator, and
+on a phone's narrow screen hides its list of pages (the View menu still lists them) and pans a page across. It builds on a Mac
+with Xcode and the `ios` workload, and stays out of `BinaryVibrance.Vysara.slnx` so the Windows build never needs them. The page
+option goes after the bundle id:
 
 ```
 dotnet build BinaryVibrance.Vysara.Gallery.iOS -c Release -r iossimulator-arm64
@@ -51,8 +54,9 @@ xcrun simctl install booted BinaryVibrance.Vysara.Gallery.iOS/bin/Release/net11.
 xcrun simctl launch booted com.atomicblom.vysara.gallery --page controls
 ```
 
-The iOS workflow (`.github/workflows/ios.yml`) opens every page in an iPad simulator and keeps a picture of each. It also builds
-an unsigned `.ipa` for a device, which whoever installs it signs with their own Apple account (Sideloadly, AltStore).
+The iOS workflow (`.github/workflows/ios.yml`) opens every page in an iPad simulator and an iPhone simulator and keeps a picture
+of each. It also builds an unsigned `.ipa` for a device, which whoever installs it signs with their own Apple account
+(Sideloadly, AltStore). The phone's layout is also a golden on Windows (`shell-phone`), drawn as the iOS host lays it out.
 
 ## Integration with Kaldra
 

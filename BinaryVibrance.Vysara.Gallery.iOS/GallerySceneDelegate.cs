@@ -19,4 +19,8 @@ internal sealed class GallerySceneDelegate : UIResponder, IUIWindowSceneDelegate
 		Window = new UIWindow(windowScene) { RootViewController = new GalleryViewController(GalleryLaunch.Page) };
 		Window.MakeKeyAndVisible();
 	}
+
+	// Another app, the app switcher or a system alert takes the user's attention, and with it the keys held.
+	[Export("sceneWillResignActive:")]
+	public void WillResignActive(UIScene scene) => (Window?.RootViewController as GalleryViewController)?.ReleaseKeys();
 }

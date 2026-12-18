@@ -6,7 +6,7 @@ namespace BinaryVibrance.Vysara.Tests;
 
 /// <summary>
 /// Each gallery page drawn on its own, as <c>BinaryVibrance.Vysara.Gallery --capture-pages</c> draws it, and the whole gallery in its
-/// default window, against their golden images in <c>Goldens/Gallery/</c>. The CPU rasterizer draws the same pixels every
+/// default window and on a phone, against their golden images in <c>Goldens/Gallery/</c>. The CPU rasterizer draws the same pixels every
 /// run, but not to the bit on every machine (the C runtime's transcendental functions differ in their last bits between
 /// platforms), so an image matches when at most 0.5% of its pixels differ by more than 4/255 in any channel, the bar Kaldra
 /// holds its two backends to, and at most 24 by more than 32/255, so a small but real change (a missing tick, a changed
@@ -19,6 +19,7 @@ public sealed class GalleryGoldenTests
 	private const string SkipReason = "The gallery shapes its text with HarfBuzz, whose native library ships for Windows only (BinaryVibrance.Vysara.HarfBuzz).";
 	private const string ShellGolden = "shell";
 	private const string MenuGolden = "shell-menu";
+	private const string PhoneGolden = "shell-phone";
 	private const int Tolerance = 4;
 	private const double MostDiffering = 0.005;
 	// Platform noise is a few levels on antialiased edges; a missing tick, a changed word or a wrong-coloured border is a
@@ -54,6 +55,17 @@ public sealed class GalleryGoldenTests
 		MatchesGolden(MenuGolden, GalleryCapture.Shell(null, 960, 720, frames: GalleryCapture.SettleFrames, then: static shell => shell.ViewMenu.OpenMenu()));
 	}
 
+	/// <summary>The shell as the iOS host lays it out on an iPhone held upright, 393x852 with its camera cutout's 59 across
+	/// the top and the home indicator's 34 across the bottom (at 1x, to keep the golden small): narrow, so the controls
+	/// page takes the width with no list beside it, and the menu bar and page below the cutout and above the indicator.</summary>
+	[Test]
+	public void The_gallery_shell_draws_on_a_phone_as_its_golden()
+	{
+		Skip.Unless(OperatingSystem.IsWindows(), SkipReason);
+		MatchesGolden(PhoneGolden, GalleryCapture.Shell("controls", 393, 852, frames: GalleryCapture.SettleFrames,
+			safeArea: new Thickness(0f, 59f, 0f, 34f), narrow: true));
+	}
+
 	/// <summary>A page draws nothing in its right margin. TextBlock doesn't wrap, so a line too long for the page area runs
 	/// into the margin and off the page, and in the shell widens the whole page past the window; a measured size can't
 	/// show it, since it is clamped to the space there was.</summary>
@@ -81,7 +93,7 @@ public sealed class GalleryGoldenTests
 	[Test]
 	public void Every_gallery_golden_belongs_to_a_page()
 	{
-		var names = PageKeys().Append(ShellGolden).Append(MenuGolden).ToHashSet();
+		var names = PageKeys().Append(ShellGolden).Append(MenuGolden).Append(PhoneGolden).ToHashSet();
 		var goldens = Directory.Exists(GoldensDirectory()) ? Directory.GetFiles(GoldensDirectory(), "*.png") : [];
 		goldens.Select(Path.GetFileNameWithoutExtension).Where(name => !names.Contains(name!)).ShouldBeEmpty();
 	}

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Text;
 
+using BinaryVibrance.Vysara.Controls;
 using BinaryVibrance.Vysara.Drawing;
 using BinaryVibrance.Vysara.HarfBuzz;
 using BinaryVibrance.Vysara.Input;
@@ -72,6 +73,27 @@ internal sealed class GalleryRenderer : IDisposable
 		get => _view.Root.LayoutScale;
 		set => _view.Root.LayoutScale = value;
 	}
+
+	/// <summary>How far in from each edge of the surface the screen hides content, in physical pixels: a phone's camera
+	/// cutout, rounded corners and home indicator. The shell keeps its content clear of it. Zero, as on a desktop window,
+	/// unless the host sets it.</summary>
+	public Thickness SafeAreaInsets
+	{
+		get => _view.Root.SafeAreaInsets;
+		set => _view.Root.SafeAreaInsets = value;
+	}
+
+	/// <summary>How much of the bottom of the surface an on-screen keyboard covers, in physical pixels: zero while there is
+	/// none. The shell's page stops above it, and scrolls the text field being typed into back into view.</summary>
+	public float InputPaneHeight
+	{
+		get => _view.Root.InputPaneHeight;
+		set => _view.Root.InputPaneHeight = value;
+	}
+
+	/// <summary>Whether a text field has keyboard focus, as of the last <see cref="Compose"/>: a host with an on-screen
+	/// keyboard shows it while this is true.</summary>
+	public bool TakesText => _host.Focus.FocusedElement is TextBox;
 
 	/// <summary>How tall the content wants to be, in physical pixels, laid out <paramref name="pixelWidth"/> wide: the height
 	/// a capture of a whole page takes.</summary>

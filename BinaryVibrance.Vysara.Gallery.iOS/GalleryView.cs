@@ -16,13 +16,19 @@ namespace BinaryVibrance.Vysara.Gallery.iOS;
 /// <summary>
 /// The gallery, drawn by <see cref="GalleryRenderer"/> into a BGRA buffer at the screen's own pixel size and shown as this
 /// view's layer image, one pixel to one. A display link composes every frame and rasterizes only when the composed frame
-/// changed, as the Win32 host does. Touches become Vysara pointer events in those pixels.
+/// changed, as the Win32 host does. Touches become Vysara pointer events in those pixels, and the keyboards' keys and text
+/// (GalleryView.Keyboard.cs). The shell keeps clear of the parts of the screen the safe area leaves out (the camera cutout,
+/// the rounded corners, the home indicator), and on a phone's narrow screen hides its list of pages.
 /// </summary>
-internal sealed class GalleryView : UIKit.UIView
+internal sealed partial class GalleryView : UIKit.UIView
 {
 	// The most one frame moves the gallery's time on. The time the app spent off the screen, or a stall, is not a frame's
 	// step (Kaldra's iOS host doesn't count it either), so animations carry on from where they were.
 	private const double MaxStep = 0.1;
+
+	// Narrower than this, in points, the list of pages leaves a page too little room beside it: a phone held either way up,
+	// or an iPad's narrower Split View.
+	private const double NarrowWidth = 760;
 
 	// Where a touch the system takes is let go: off the surface, so nothing is under it.
 	private static readonly Vector2 Away = new(-1f, -1f);
@@ -45,6 +51,7 @@ internal sealed class GalleryView : UIKit.UIView
 	{
 		_shell = new GalleryShell(page);
 		_renderer = new GalleryRenderer(_shell);
+		Keys = new GalleryKeys(_renderer);
 		BackgroundColor = UIColor.Black;
 		MultipleTouchEnabled = false;
 		// The image is the view's size in pixels, so nothing is resampled.
@@ -59,8 +66,10 @@ internal sealed class GalleryView : UIKit.UIView
 		{
 			_link?.Invalidate();
 			_link = null;
+			StopObservingKeyboard();
 			return;
 		}
+		ObserveKeyboard();
 		if (_link is not null)
 			return;
 		_link = CADisplayLink.Create(Tick);
@@ -89,7 +98,16 @@ internal sealed class GalleryView : UIKit.UIView
 		}
 
 		_renderer.Scale = scale;
+		var insets = SafeAreaInsets;
+		_renderer.SafeAreaInsets = new Thickness((float)insets.Left * scale, (float)insets.Top * scale,
+			(float)insets.Right * scale, (float)insets.Bottom * scale);
+		var narrow = Bounds.Width - insets.Left - insets.Right < NarrowWidth;
+		if (narrow != _shell.Narrow)
+			_shell.Narrow = narrow;
+		_renderer.InputPaneHeight = KeyboardHeight(scale);
+
 		var key = _renderer.Compose(width, height, _seconds);
+		UpdateTextInput(_renderer.TakesText);
 		if (!resized && _drawn && key == _lastKey)
 			return;
 		_lastKey = key;
@@ -112,6 +130,7 @@ internal sealed class GalleryView : UIKit.UIView
 
 	public override void TouchesBegan(NSSet touches, UIEvent? evt)
 	{
+		_touched = _takesText;
 		if (Position(touches) is { } at)
 		{
 			_renderer.QueuePointer(PointerInput.Move(at, device: PointerDeviceType.Touch));
