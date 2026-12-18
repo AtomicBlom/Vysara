@@ -17,9 +17,6 @@
     <ApplicationTitle>Vysara Gallery</ApplicationTitle>
     <ApplicationVersion>1</ApplicationVersion>
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
-    <!-- BinaryVibrance.Vysara.Rasterizer builds as an executable for its own demo driver, and an iOS app is
-         self-contained: the app takes the rasterizer as the library it is to everything else. -->
-    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,15 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- SPIKE: a CPU reference rasterizer for Vysara's neutral draw list. It consumes only DrawListData (+ the
-       FontAtlas image, later) and re-implements ui.slang's per-kind fragment math, so it doubles as (a) a
-       deterministic golden-image oracle and (b) a real GPU-free backend. Held to the same NativeAOT-clean bar as
-       the runtime, with no external dependencies. OutputType=Exe only for this spike's demo driver (Program.cs) —
-       in production this is a class library. -->
+  <!-- A CPU reference rasterizer for Vysara's neutral draw list. It consumes only DrawListData (and the texture slots it
+       names) and re-implements ui.slang's per-kind fragment math, so it is both the deterministic golden-image oracle the
+       tests compare against and a real GPU-free backend: the gallery's Win32 and iOS hosts draw with it. A library, so an
+       app that references it (an iOS app is self-contained) takes no executable with it. Held to the same NativeAOT-clean
+       bar as the runtime, with no external dependencies. -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <OutputType>Exe</OutputType>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
