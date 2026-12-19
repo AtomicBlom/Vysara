@@ -2,9 +2,10 @@ namespace BinaryVibrance.Vysara.Controls;
 
 /// <summary>
 /// The live <c>{x:Bind}</c>s (<c>Mode=OneWay</c> or <c>TwoWay</c>) of one element a <see cref="DataTemplate"/> built,
-/// tracking its item. The generator emits one per realized template that has them and hands it to
-/// <see cref="DataTemplate.SetBindings"/>; it has pushed the item's values once already, and listens to the item only
-/// while the element is in a live tree, so a container an items control drops, recycles or replaces lets its item go.
+/// tracking its item, and its <c>{Binding ElementName=…}</c>s, tracking the page that holds the template. The generator
+/// emits one per realized template that has them and hands it to <see cref="DataTemplate.SetBindings"/>; it has pushed
+/// their values once already, and listens to the item and the page only while the element is in a live tree, so a
+/// container an items control drops, recycles or replaces lets them go.
 /// </summary>
 public interface IDataTemplateBindings
 {

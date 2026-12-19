@@ -105,10 +105,10 @@ partial class XamlSourceGenerator
 		{
 			if (attr.IsNamespaceDeclaration || attr.Name.Namespace == X)
 				continue;
-			// An {x:Bind} on any property, an attached one included (a vysara: one too), is pushed into the element later,
-			// through a field. Foreign and design-time attributes are skipped, so they make none.
+			// An {x:Bind} or a {Binding} on any property, an attached one included (a vysara: one too), is pushed into the
+			// element later, through a field. Foreign and design-time attributes are skipped, so they make none.
 			if ((attr.Name.Namespace == XNamespace.None || attr.Name.Namespace == ExtensionNs)
-				&& IsMarkup(attr.Value, out var inner) && inner.TrimStart().StartsWith("x:Bind"))
+				&& IsMarkup(attr.Value, out var inner) && (inner.TrimStart().StartsWith("x:Bind") || ParseBinding(inner) is not null))
 				return true;
 			if (attr.Name.Namespace != XNamespace.None || attr.Name.LocalName.Contains('.'))
 				continue;
@@ -296,8 +296,137 @@ partial class XamlSourceGenerator
 		return new PathSpec($"{prefix}:{segments[0]}", segments.Skip(1).ToArray());
 	}
 
-	// `text` split at its commas outside parentheses; null when its parentheses don't match.
-	private static List<string>? SplitTopLevel(string text)
+	// A {Binding} as written: the element of the page it starts at (ElementName), the path it reads from that element
+	// (empty for the element itself), and its options. WinUI's {Binding} is OneWay unless its Mode says otherwise.
+	// UnsupportedForm and UnsupportedReason describe a form WinUI takes that Vysara doesn't build (a converter, a
+	// RelativeSource, no ElementName…); BadValue is a value that isn't valid, BadValueOf what it was given for.
+	private sealed class BindingSpec
+	{
+		public string? ElementName { get; set; }
+		public PathSpec Path { get; set; } = PathSpec.Empty;
+		public bool OneWay { get; set; } = true;
+		public bool TwoWay { get; set; }
+		public string? Fallback { get; set; }
+		public string? TargetNull { get; set; }
+		public string? UnsupportedForm { get; set; }
+		public string UnsupportedReason { get; set; } = "";
+		public string? BadValue { get; set; }
+		public string BadValueOf { get; set; } = "";
+	}
+
+	// Parse "Binding [path][, ElementName=Name][, Path=path][, Mode=OneTime|OneWay|TwoWay][, FallbackValue=X][, TargetNullValue=Y]";
+	// null when `inner` is not a {Binding} at all. Vysara compiles the one form of WinUI's {Binding} it can resolve as the
+	// markup is built, a path from an element of the page named with ElementName, and reports the rest.
+	private static BindingSpec? ParseBinding(string inner)
+	{
+		var text = inner.Trim();
+		if (!text.StartsWith("Binding", StringComparison.Ordinal))
+			return null;
+		var rest = text.Substring("Binding".Length);
+		if (rest.Length > 0 && !char.IsWhiteSpace(rest[0]) && rest[0] != ',')
+			return null;
+
+		var spec = new BindingSpec();
+		if (SplitTopLevel(rest, braces: true) is not { } parts)
+			return Bad(text.Length > 0 ? $"{{{text}}}" : "{Binding}", "{Binding} (its braces or parentheses don't match)");
+		string? path = null;
+		for (var i = 0; i < parts.Count; i++)
+		{
+			var part = parts[i].Trim();
+			var eq = part.IndexOf('=');
+			if (eq < 0)
+			{
+				// The first part is the path, unless it is already an option; {Binding} alone has one empty part.
+				if (i == 0)
+					path = part;
+				else
+					Bad(part, "{Binding} option (Path=, ElementName=, Mode=, FallbackValue= or TargetNullValue=)");
+				continue;
+			}
+			var key = part.Substring(0, eq).Trim();
+			var value = part.Substring(eq + 1).Trim();
+			switch (key)
+			{
+				case "Path" when path is { Length: > 0 }:
+					Bad(value, "{Binding} Path (it is given twice)");
+					break;
+				case "Path":
+					path = value;
+					break;
+				case "ElementName" when IsIdentifier(value):
+					spec.ElementName = value;
+					break;
+				case "ElementName":
+					Bad(value, "{Binding} ElementName (the x:Name of an element of the page)");
+					break;
+				case "Mode" when value == "OneTime":
+					spec.OneWay = false;
+					break;
+				case "Mode" when value == "OneWay":
+					spec.OneWay = true;
+					break;
+				case "Mode" when value == "TwoWay":
+					spec.OneWay = spec.TwoWay = true;
+					break;
+				case "Mode":
+					Bad(value, "{Binding} Mode (OneTime, OneWay or TwoWay)");
+					break;
+				case "FallbackValue":
+					spec.Fallback = value;
+					break;
+				case "TargetNullValue":
+					spec.TargetNull = value;
+					break;
+				case "Converter" or "ConverterParameter" or "ConverterLanguage":
+					Unsupported("A {Binding} converter", " (a function binding, {x:Bind local:Format.Percent(Level)}, covers what a converter is for)");
+					break;
+				case "RelativeSource":
+					Unsupported("{Binding} RelativeSource", " (start at an element of the page with ElementName)");
+					break;
+				case "Source":
+					Unsupported("{Binding} Source", " (read a static member with {x:Bind local:Type.Member}, or start at an element of the page with ElementName)");
+					break;
+				case "UpdateSourceTrigger":
+					Unsupported("{Binding} UpdateSourceTrigger", " (a TwoWay binding writes back as the control's value changes)");
+					break;
+				default:
+					Bad(key, "{Binding} option (Path, ElementName, Mode, FallbackValue or TargetNullValue)");
+					break;
+			}
+		}
+		if (path is { Length: > 0 })
+		{
+			if (ParsePath(path) is { } segments)
+				spec.Path = new PathSpec(null, segments);
+			else
+				Unsupported($"The {{Binding}} path '{path}'", " (a path is a dotted member chain, as ViewModel.Name; indexers and attached properties aren't read)");
+		}
+		if (spec.ElementName is null)
+			Unsupported("A {Binding} without ElementName", " (Vysara has no DataContext: bind with {x:Bind}, or start at an element of the page with ElementName)");
+		return spec;
+
+		void Unsupported(string form, string reason)
+		{
+			if (spec.UnsupportedForm is not null)
+				return;
+			spec.UnsupportedForm = form;
+			spec.UnsupportedReason = reason;
+		}
+
+		BindingSpec Bad(string value, string of)
+		{
+			if (spec.BadValue is null)
+			{
+				spec.BadValue = value;
+				spec.BadValueOf = of;
+			}
+			return spec;
+		}
+	}
+
+	// `text` split at its commas outside parentheses, and outside braces where `braces` (a {Binding}'s nested markup);
+	// null when they don't match.
+	private static List<string>? SplitTopLevel(string text, bool braces = false)
 	{
 		var parts = new List<string>();
 		var depth = 0;
@@ -307,9 +436,11 @@ partial class XamlSourceGenerator
 			switch (text[i])
 			{
 				case '(':
+				case '{' when braces:
 					depth++;
 					break;
 				case ')' when --depth < 0:
+				case '}' when braces && --depth < 0:
 					return null;
 				case ',' when depth == 0:
 					parts.Add(text.Substring(start, i - start));
@@ -662,6 +793,11 @@ partial class XamlSourceGenerator
 				EmitXBind(gen, scope, attr, targetVar, targetType, new BindTarget(local, valueType, setter, $"{Fq(owner!)}.{setter.Name}"), spec);
 			return;
 		}
+		if (IsMarkup(attr.Value, out var bindingText) && ParseBinding(bindingText) is { } binding)
+		{
+			EmitBinding(gen, scope, attr, targetVar, targetType, new BindTarget(local, valueType, setter, $"{Fq(owner!)}.{setter.Name}"), binding);
+			return;
+		}
 		string? code;
 		if (!IsMarkup(attr.Value, out var inner))
 			code = ConvertOrReport(gen, attr, valueType, attr.Value, local);
@@ -698,14 +834,15 @@ partial class XamlSourceGenerator
 		return owner?.GetMembers("Set" + property).OfType<IMethodSymbol>().FirstOrDefault(m => m is { IsStatic: true, Parameters.Length: 2 });
 	}
 
-	private static bool TryValidateName(Gen gen, Scope scope, XAttribute? nameAttr)
+	private static bool TryValidateName(Gen gen, Scope scope, XAttribute? nameAttr, bool isRoot = false)
 	{
 		if (nameAttr is null)
 			return false;
 		var name = nameAttr.Value;
 		// The name becomes a field (page) or a local (template); both must be a unique, non-reserved C# identifier
-		// within their scope. The page scope's set is the generator's global set (also seeded with the reserved Root).
-		if (IsValidFieldIdentifier(name) && scope.Names.Add(name))
+		// within their scope. The page scope's set is the generator's global set (also seeded with the reserved Root, the
+		// field of a sealed root with no name, so the root itself may take it: x:Name="Root" for {Binding ElementName=Root}).
+		if (IsValidFieldIdentifier(name) && (scope.Names.Add(name) || (isRoot && name == "Root")))
 			return true;
 		gen.Report(InvalidName, nameAttr, name);
 		return false;

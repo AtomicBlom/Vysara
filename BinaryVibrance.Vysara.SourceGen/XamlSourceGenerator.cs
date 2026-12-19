@@ -245,9 +245,13 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// The type whose static member the path starts at, as {x:Bind local:Settings.Current.Name} names it; null for a
 		// path from the binding's root.
 		public INamedTypeSymbol? StaticOwner { get; init; }
+		// Whether a template's path starts at the page that holds the template rather than at its item: a
+		// {Binding ElementName=…} inside a DataTemplate.
+		public bool FromPage { get; init; }
 
-		// Where the path is read from: the static owner, fully qualified, or else `root`.
-		public string Root(string root) => StaticOwner is null ? root : Fq(StaticOwner);
+		// Where the path is read from: the static owner, fully qualified, the page (`page`) for a path from it, or else `root`.
+		public string Root(string root, string? page = null) =>
+			StaticOwner is not null ? Fq(StaticOwner) : FromPage ? page ?? throw new InvalidOperationException("a path from the page, read where there is none") : root;
 	}
 
 	// What an {x:Bind} sets: a property of the element, or an attached property through its owner's static setter. Member
@@ -293,6 +297,10 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public string Path { get; } = path;
 		public SourceText Text { get; } = text;
 		public INamedTypeSymbol? PageType { get; } = pageType;
+		// The view's class (x:Class), fully qualified: the type a DataTemplate's factory takes the page as.
+		public string PageClass { get; init; } = "";
+		// The page's x:Name'd elements, which a {Binding ElementName=…} names (PageElements).
+		public Dictionary<string, PageElement> PageNames { get; set; } = [];
 		public CancellationToken Ct { get; } = ct;
 		public List<string> Fields { get; } = [];
 		public StringBuilder Body { get; } = new();
@@ -337,6 +345,9 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// The {x:Bind}/{TemplateBinding} data-root expression (e.g. "__data" / "__tc") and its type, for a template.
 		public string DataRootExpr { get; init; } = "";
 		public INamedTypeSymbol? DataRootType { get; init; }
+		// What reaches the page here: `this` in InitializeComponent, a DataTemplate factory's `__page`; null in a
+		// ControlTemplate, shared by every control it is applied to, and in a template built inside one.
+		public string? PageExpr { get; init; }
 		// The RecordSource calls for the elements and style setters this scope builds, emitted together at its end behind the
 		// diagnostics switch, so one check covers them and the trimmer drops the lot where the switch is off.
 		public List<string> SourceRecords { get; } = [];
@@ -345,6 +356,39 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 
 		// Append a statement at InitializeComponent / factory-body indentation (both are two tabs deep).
 		public void Emit(string statement) => Body.AppendLine("\t\t" + statement);
+	}
+
+	// An x:Name'd element of the page, which a {Binding ElementName=…} starts at: its type, and the field the page keeps it
+	// in, or null for an unsealed root, which is the page itself.
+	private readonly record struct PageElement(INamedTypeSymbol Type, string? Field);
+
+	// The page's x:Name'd elements: every UIElement built in InitializeComponent with a usable name, the root's "Root"
+	// included, but none inside a template, whose names are its own. Collected before anything is built, so a template may
+	// name an element declared below it, as WinUI resolves an ElementName when the binding is made. A name given twice is
+	// the first element's, as its field is.
+	private static Dictionary<string, PageElement> PageElements(Gen gen, XElement root)
+	{
+		var names = new Dictionary<string, PageElement>(StringComparer.Ordinal);
+		if (gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.UIElement") is not { } uiElement)
+			return names;
+		Visit(root, isRoot: true);
+		return names;
+
+		void Visit(XElement el, bool isRoot)
+		{
+			var ns = el.Name.Namespace;
+			if (IsIgnorable(el, ns))
+				return;
+			var local = el.Name.LocalName;
+			if (local is "ControlTemplate" or "DataTemplate" or "ItemsPanelTemplate" || local == "VisualStateManager.VisualStateGroups")
+				return;
+			// "Root" is the field of an unnamed sealed root, so only the root itself may take it (TryValidateName)
+			if (!local.Contains('.') && el.Attribute(X + "Name")?.Value is { } name && IsValidFieldIdentifier(name) && (isRoot || name != "Root")
+				&& !names.ContainsKey(name) && ResolveType(gen.Compilation, ns == XNamespace.None ? Ui : ns, local) is { } type && IsAssignableTo(type, uiElement))
+				names[name] = new PageElement(type, isRoot && !type.IsSealed ? null : name);
+			foreach (var child in el.Elements())
+				Visit(child, isRoot: false);
+		}
 	}
 
 	// The property child elements flow into, and whether it is a collection (append) or a single slot (assign).
@@ -374,8 +418,9 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		var (ns, cls) = SplitClass(classAttr.Value);
 		var fullClass = classAttr.Value;
 		var pageType = compilation.GetTypeByMetadataName(fullClass);
-		var gen = new Gen(compilation, input.Path, text, pageType, ct);
-		var pageScope = new Scope { Body = gen.Body, Names = gen.UsedNames };
+		var gen = new Gen(compilation, input.Path, text, pageType, ct) { PageClass = pageType is null ? $"global::{fullClass}" : Fq(pageType) };
+		gen.PageNames = PageElements(gen, root);
+		var pageScope = new Scope { Body = gen.Body, Names = gen.UsedNames, PageExpr = "this" };
 
 		var rootVar = EmitElement(gen, pageScope, root, isRoot: true);
 		if (rootVar is null)
@@ -487,7 +532,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 
 		var typeName = type.ToDisplayString();
 		var nameAttr = el.Attribute(X + "Name");
-		var hasName = TryValidateName(gen, scope, nameAttr);
+		var hasName = TryValidateName(gen, scope, nameAttr, isRoot);
 
 		string var;
 		if (scope.IsTemplate)
@@ -592,6 +637,13 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 					gen.Report(BadXBind, attr, value.Trim(), why);
 				else
 					EmitXBind(gen, scope, attr, var, type, BindTarget.Of(prop), spec);
+				continue;
+			}
+
+			// {Binding ElementName=…, Path=…}: a path from an element of the page, compiled as an {x:Bind}'s is
+			if (ParseBinding(inner) is { } binding)
+			{
+				EmitBinding(gen, scope, attr, var, type, BindTarget.Of(prop), binding);
 				continue;
 			}
 

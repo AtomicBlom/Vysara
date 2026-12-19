@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	{Binding ElementName=...} from inside a DataTemplate to the page that holds it, as WinUI markup reaches past a row's item:
+	each row's button calls the page's command with the row as its parameter, each row shows a value of the page's view model
+	and follows it, a toggle in a row writes one back, and a template nested in the row reaches the page too. The root is
+	named, so ElementName=Root is the page itself. ElementNameBindingTests runs it.
+-->
+<ContentControl xmlns="https://github.com/AtomicBlom/Vysara/ui"
+				xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+				xmlns:local="using:BinaryVibrance.Vysara.Tests.Sample"
+				x:Class="BinaryVibrance.Vysara.Tests.Sample.ElementNameView"
+				x:Name="Root">
+	<StackPanel>
+		<TextBlock x:Name="Heading" Text="{Binding ElementName=Root, Path=ViewModel.Currency}" />
+		<ItemsControl x:Name="Lines" ItemsSource="{x:Bind ViewModel.Lines}">
+			<ItemsControl.ItemTemplate>
+				<DataTemplate x:DataType="local:LedgerLine">
+					<StackPanel Orientation="Horizontal">
+						<TextBlock Text="{x:Bind Title}" />
+						<TextBlock Text="{Binding ElementName=Root, Path=ViewModel.Currency}" />
+						<Button Content="Decide" Command="{Binding ElementName=Root, Path=ViewModel.DecideCommand}" CommandParameter="{x:Bind}" />
+						<ToggleButton IsChecked="{Binding ElementName=Root, Path=ViewModel.ShowNotes, Mode=TwoWay}" />
+						<ItemsControl ItemsSource="{x:Bind Notes}">
+							<ItemsControl.ItemTemplate>
+								<DataTemplate x:DataType="x:String">
+									<TextBlock Text="{Binding ElementName=Root, Path=ViewModel.Currency}" />
+								</DataTemplate>
+							</ItemsControl.ItemTemplate>
+						</ItemsControl>
+					</StackPanel>
+				</DataTemplate>
+			</ItemsControl.ItemTemplate>
+		</ItemsControl>
+	</StackPanel>
+</ContentControl>
