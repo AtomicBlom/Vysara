@@ -75,6 +75,12 @@ public abstract class DependencyObject
 			value = default!;
 			return false;
 		}
+
+		public bool TryGetAnimation(out T value)
+		{
+			value = _animation;
+			return Has(ValueRung.Animation);
+		}
 	}
 
 	private Dictionary<int, ValueSlot>? _slots;
@@ -108,6 +114,16 @@ public abstract class DependencyObject
 
 	/// <summary>Clear the animation rung (FillBehavior.Stop / storyboard end) — reverts to Local/Style/Inherited/Default.</summary>
 	internal void ClearAnimatedValue(DependencyProperty dp) => dp.ClearRung(this, ValueRung.Animation);
+
+	/// <summary>Read the <b>Animation</b> rung alone: false when nothing holds it. A visual state that can't be entered puts
+	/// back what its setters wrote there with this.</summary>
+	internal bool TryGetAnimatedValue<TOwner, TValue>(DependencyProperty<TOwner, TValue> dp, out TValue value) where TOwner : DependencyObject
+	{
+		if (Slot(dp) is { } slot)
+			return slot.TryGetAnimation(out value);
+		value = default!;
+		return false;
+	}
 
 	/// <summary>The value a tween of <paramref name="dp"/> starts from: what is shown below any storyboard holding it (a
 	/// running tween's value, else the property's own).</summary>

@@ -33,6 +33,10 @@ internal interface IAnimationTarget<T> : IAnimationTarget
 	/// <summary>Drop the animated value, so the object shows its own value again.</summary>
 	void Release(DependencyObject target);
 
+	/// <summary>The animated value alone, written by <see cref="Write"/> and dropped by <see cref="Release"/>: false when the
+	/// object holds none.</summary>
+	bool TryReadAnimated(DependencyObject target, out T value);
+
 	/// <summary>Whether the target checks the values an animation names (<see cref="Validate"/>).</summary>
 	bool Validates { get; }
 

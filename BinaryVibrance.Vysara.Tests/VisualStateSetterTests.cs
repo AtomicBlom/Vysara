@@ -8,11 +8,11 @@ namespace BinaryVibrance.Vysara.Tests;
 /// <summary>
 /// WinUI's <c>&lt;VisualState.Setters&gt;</c>: <c>&lt;Setter Target="Name.Property" Value="…" /&gt;</c>, an attached property
 /// written <c>Name.(Grid.Column)</c>, values converted as an object keyframe's are, <c>{StaticResource}</c> and
-/// <c>&lt;Setter.Value&gt;</c> included. A setter holds its value while its state is current, over a local value as an
-/// animation does, and releases it when the state is left, with transitions or without and with no clock, exactly as a
-/// zero-time <c>DiscreteObjectKeyFrame</c> does, which is what the generator makes it. WinUI applies a state's setters and
-/// then begins its storyboard, so where an animation of the state sets a property a setter does too, the animation wins; it
-/// does here, coming after the setters in the storyboard. Two setters of one state setting one property are reported.
+/// <c>&lt;Setter.Value&gt;</c> included. The generator makes each a <see cref="VisualStateSetter"/> of its state, which holds
+/// its value while the state is current, over a local value as an animation does, and releases it when the state is left,
+/// with transitions or without and with no clock. WinUI applies a state's setters and then begins its storyboard, so where
+/// an animation of the state sets a property a setter does too, the animation wins, as it does here. Two setters of one
+/// state setting one property are reported. <see cref="VisualTransitionTests"/> covers the rules setters follow at run time.
 /// </summary>
 public sealed class VisualStateSetterTests
 {
@@ -169,7 +169,7 @@ public sealed class VisualStateSetterTests
 	private static string Setters(string setters) => $"<VisualState.Setters>{setters}</VisualState.Setters>";
 
 	[Test]
-	public void A_setter_becomes_a_zero_time_object_keyframe_in_the_states_storyboard()
+	public void A_setter_becomes_a_VisualStateSetter_of_its_state()
 	{
 		var xaml = View(Setters("""
 			<Setter Target="Box.Visibility" Value="Collapsed" />
@@ -183,7 +183,10 @@ public sealed class VisualStateSetterTests
 
 		result.DiagnosticIds().ShouldBeEmpty();
 		code.ShouldContain("new global::BinaryVibrance.Vysara.Animation.VisualState { Name = \"A\", Storyboard = null }");
-		code.ShouldContain("new global::BinaryVibrance.Vysara.Animation.VisualState { Name = \"S\", Storyboard = __sb");
+		code.ShouldContain("new global::BinaryVibrance.Vysara.Animation.VisualState { Name = \"S\", Storyboard = null }");
+		code.Split("new global::BinaryVibrance.Vysara.Animation.VisualStateSetter()").Length.ShouldBe(6);
+		code.Split(".Setters.Add(").Length.ShouldBe(6);
+		code.ShouldNotContain("ObjectAnimationUsingKeyFrames");
 		code.ShouldContain(".Target = Box;");
 		code.ShouldContain(".TargetProperty = new global::BinaryVibrance.Vysara.Animation.PropertyPath(global::BinaryVibrance.Vysara.UIElement.VisibilityProperty);");
 		code.ShouldContain(".TargetProperty = new global::BinaryVibrance.Vysara.Animation.PropertyPath(global::BinaryVibrance.Vysara.Controls.Grid.RowProperty);");
@@ -192,12 +195,11 @@ public sealed class VisualStateSetterTests
 		code.ShouldContain(".Value = (Host.FindResource(\"Accent\")) as global::BinaryVibrance.Vysara.Media.Brush;");
 		code.ShouldContain(".Value = \"Bye\";");
 		code.ShouldContain(".Value = 0.5f;");
-		code.ShouldContain(".Duration = global::System.TimeSpan.Zero;");
 		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
 	}
 
 	[Test]
-	public void Setters_join_the_animations_of_the_states_storyboard()
+	public void A_states_setters_and_its_storyboard_are_emitted_apart()
 	{
 		var xaml = View(Setters("""<Setter Target="Box.Visibility" Value="Collapsed" />""") + """
 			<Storyboard>
@@ -208,10 +210,11 @@ public sealed class VisualStateSetterTests
 		var code = result.AllGeneratedText();
 
 		result.DiagnosticIds().ShouldBeEmpty();
-		// One storyboard holds both: the setter's animation, then the storyboard's.
+		// The storyboard holds its own animation alone; the setter is the state's.
 		code.Split("new global::BinaryVibrance.Vysara.Animation.Storyboard()").Length.ShouldBe(2);
-		code.IndexOf("new global::BinaryVibrance.Vysara.Animation.ObjectAnimationUsingKeyFrames()", StringComparison.Ordinal)
-			.ShouldBeLessThan(code.IndexOf("new global::BinaryVibrance.Vysara.Animation.DoubleAnimation()", StringComparison.Ordinal));
+		code.ShouldContain("new global::BinaryVibrance.Vysara.Animation.VisualState { Name = \"S\", Storyboard = __sb");
+		code.ShouldContain(".Setters.Add(");
+		code.ShouldNotContain("ObjectAnimationUsingKeyFrames");
 		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
 	}
 
@@ -270,8 +273,9 @@ public sealed class VisualStateSetterTests
 	public void A_bad_setter_diagnoses(string setters, string id) =>
 		XamlGeneratorHarness.Run(View(Setters(setters)), CodeBehind).DiagnosticIds().ShouldBe([id]);
 
+	// Which wins is settled as the state is entered, setters first, as WinUI's; the generator reports nothing.
 	[Test]
-	public void A_setter_and_an_animation_of_one_property_compile_with_the_animation_after_the_setter()
+	public void A_setter_and_an_animation_of_one_property_compile()
 	{
 		var xaml = View(Setters("""<Setter Target="Box.Opacity" Value="0" />""") + """
 			<Storyboard>
@@ -282,8 +286,8 @@ public sealed class VisualStateSetterTests
 		var code = result.AllGeneratedText();
 
 		result.DiagnosticIds().ShouldBeEmpty();
-		code.IndexOf("new global::BinaryVibrance.Vysara.Animation.ObjectAnimationUsingKeyFrames()", StringComparison.Ordinal)
-			.ShouldBeLessThan(code.IndexOf("new global::BinaryVibrance.Vysara.Animation.DoubleAnimation()", StringComparison.Ordinal));
+		code.ShouldContain("new global::BinaryVibrance.Vysara.Animation.VisualStateSetter()");
+		code.ShouldContain("new global::BinaryVibrance.Vysara.Animation.DoubleAnimation()");
 		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
 	}
 
