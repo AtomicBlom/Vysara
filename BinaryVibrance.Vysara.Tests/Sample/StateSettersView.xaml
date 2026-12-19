@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	VisualState.Setters end to end. BinaryVibrance.Vysara.SourceGen turns this into a partial
+	BinaryVibrance.Vysara.Tests.Sample.StateSettersView at build time; VisualStateSetterTests runs it. Marked sets a brush
+	resource, an attached property written Name.(Grid.Column) and text in a <Setter.Value>; Hidden collapses the panel with
+	a setter while its storyboard fades the caption; Dim sets the board's opacity with a setter and animates it too, where
+	the animation wins, as in WinUI.
+-->
+<StackPanel xmlns="https://github.com/AtomicBlom/Vysara/ui"
+			xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			x:Class="BinaryVibrance.Vysara.Tests.Sample.StateSettersView">
+	<Grid x:Name="Board">
+		<Grid.ColumnDefinitions>
+			<ColumnDefinition Width="20" />
+			<ColumnDefinition Width="20" />
+		</Grid.ColumnDefinitions>
+		<Border x:Name="Panel" Width="10" Height="10" Background="#FF0000" />
+	</Grid>
+	<TextBlock x:Name="Caption" Text="Plain" />
+	<ContentControl x:Name="Switch">
+		<ContentControl.Resources>
+			<SolidColorBrush x:Key="Mark" Color="#0000FF" />
+		</ContentControl.Resources>
+		<VisualStateManager.VisualStateGroups>
+			<VisualStateGroup x:Name="Marking">
+				<VisualState x:Name="Unmarked" />
+				<VisualState x:Name="Marked">
+					<VisualState.Setters>
+						<Setter Target="Panel.Background" Value="{StaticResource Mark}" />
+						<Setter Target="Panel.(Grid.Column)" Value="1" />
+						<Setter Target="Caption.Text">
+							<Setter.Value>Marked</Setter.Value>
+						</Setter>
+					</VisualState.Setters>
+				</VisualState>
+			</VisualStateGroup>
+			<VisualStateGroup x:Name="Showing">
+				<VisualState x:Name="Shown" />
+				<VisualState x:Name="Hidden">
+					<VisualState.Setters>
+						<Setter Target="Panel.Visibility" Value="Collapsed" />
+					</VisualState.Setters>
+					<Storyboard>
+						<DoubleAnimation Storyboard.TargetName="Caption" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.5" />
+					</Storyboard>
+				</VisualState>
+			</VisualStateGroup>
+			<VisualStateGroup x:Name="Dimming">
+				<VisualState x:Name="Bright" />
+				<VisualState x:Name="Dim">
+					<VisualState.Setters>
+						<Setter Target="Board.Opacity" Value="0.2" />
+					</VisualState.Setters>
+					<Storyboard>
+						<DoubleAnimation Storyboard.TargetName="Board" Storyboard.TargetProperty="Opacity" From="0.4" To="0.8" Duration="0:0:0.5" />
+					</Storyboard>
+				</VisualState>
+			</VisualStateGroup>
+		</VisualStateManager.VisualStateGroups>
+	</ContentControl>
+</StackPanel>

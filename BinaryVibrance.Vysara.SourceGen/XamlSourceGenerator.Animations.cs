@@ -19,12 +19,30 @@ partial class XamlSourceGenerator
 		public override string ToString() => Owner is null ? Property : Prefix is null ? $"({Owner}.{Property})" : $"({Prefix}:{Owner}.{Property})";
 	}
 
-	// Build a Storyboard local and return its variable name. `ownerVar` is the element whose visual states hold it, where
-	// a {StaticResource} among its values is looked up from.
-	private static string EmitStoryboard(Gen gen, Scope scope, string ownerVar, XElement sbEl)
+	// Build a visual state's Storyboard local and return its variable name: the <Setter>s of `settersEl`, its
+	// <VisualState.Setters>, then the animations of `sbEl`, the <Storyboard> the state holds. Either may be absent. `ownerVar`
+	// is the element whose visual states hold it, where a {StaticResource} among its values is looked up from. WinUI applies
+	// a state's setters and then begins its storyboard, so an animation of a property a setter sets takes it over; coming
+	// after the setters, it does here too. A property two setters of one state set is reported.
+	private static string EmitStoryboard(Gen gen, Scope scope, string ownerVar, XElement? sbEl, XElement? settersEl = null)
 	{
 		var sbVar = NewName(gen, "__sb");
 		scope.Emit($"var {sbVar} = new global::BinaryVibrance.Vysara.Animation.Storyboard();");
+
+		if (settersEl is not null)
+		{
+			var set = new HashSet<string>();
+			foreach (var setterEl in ObjectChildren(settersEl))
+			{
+				if (EmitStateSetter(gen, scope, ownerVar, sbVar, setterEl) is ({ } driven, { } target) && !set.Add(driven))
+					gen.Report(OutsideSubset, target, $"Setting {target.Value.Trim()} with two Setters of one VisualState", " (set it once)");
+			}
+			if (TextContent(settersEl) is not null)
+				gen.Report(BadPropertyElement, settersEl, "VisualState.Setters (it holds Setters, not text)");
+		}
+
+		if (sbEl is null)
+			return sbVar;
 		// The storyboard itself takes nothing: timing and targets are set on each animation it holds.
 		foreach (var attr in sbEl.Attributes())
 		{
@@ -125,6 +143,98 @@ partial class XamlSourceGenerator
 			scope.Emit($"{animVar}.Duration = global::System.TimeSpan.FromSeconds({Fmt(lastKeyTime)});");
 
 		scope.Emit($"{sbVar}.Children.Add({animVar});");
+	}
+
+	// The property a setter drives, the object and the path it takes, so two setters that drive the same one compare equal.
+	private static string DrivenKey(string targetExpr, string pathExpr) => $"{targetExpr}|{pathExpr}";
+
+	// One <Setter Target="Name.Property" Value="…" /> of a visual state, as WinUI writes it: the named element's property,
+	// an attached one as Name.(Grid.Column), or a path stepping into the objects properties hold, as an animation's does. It
+	// holds its value while its state is current and releases it when the state is left, which is what an
+	// ObjectAnimationUsingKeyFrames with one DiscreteObjectKeyFrame at 0 does, so that is what it is added to the state's
+	// storyboard as, its value converted as that key's is: text for the property's type, {StaticResource} (looked up from
+	// `ownerVar`), {x:Null}, {x:Static}, or text or one object in <Setter.Value>. Returns the property it drives (DrivenKey)
+	// and its Target, or nulls where it is reported.
+	private static (string? Driven, XAttribute? Target) EmitStateSetter(Gen gen, Scope scope, string ownerVar, string sbVar, XElement setterEl)
+	{
+		if (setterEl.Name.LocalName != "Setter")
+		{
+			gen.Report(BadPropertyElement, setterEl, $"VisualState.Setters holding a {setterEl.Name.LocalName} (it holds Setters)");
+			return (null, null);
+		}
+
+		XAttribute? targetAttr = null, valueAttr = null;
+		var reported = false;
+		foreach (var attr in setterEl.Attributes())
+		{
+			if (attr.IsNamespaceDeclaration || IsIgnorable(setterEl, attr.Name.Namespace) || IsDirective(gen, setterEl, attr))
+				continue;
+			switch (attr.Name.LocalName)
+			{
+				case "Target":
+					targetAttr = attr;
+					break;
+				case "Value":
+					valueAttr = attr;
+					break;
+				case "Property":
+					gen.Report(OutsideSubset, attr, "'Property' on a visual state's Setter",
+						" (a state's Setter names the element and its property with Target, as Target=\"Box.Opacity\")");
+					reported = true;
+					break;
+				default:
+					gen.Report(UnknownProperty, attr, "Setter", attr.Name.LocalName);
+					break;
+			}
+		}
+		XElement? valueEl = null;
+		foreach (var child in ObjectChildren(setterEl))
+		{
+			if (child.Name.LocalName == "Setter.Value" && valueEl is null)
+				valueEl = child;
+			else
+				gen.Report(BadPropertyElement, child, child.Name.LocalName);
+		}
+		if (reported)
+			return (null, null);
+		if (targetAttr is null || (valueAttr is null) == (valueEl is null))
+		{
+			gen.Report(BadPropertyElement, setterEl, "Setter (a visual state's needs a Target, and a Value as an attribute or a <Setter.Value>)");
+			return (null, null);
+		}
+
+		// Target is the element's x:Name, then the property path from it: Box.Opacity, Box.(Grid.Row),
+		// Box.(Border.Background).(SolidColorBrush.Color).
+		var target = targetAttr.Value.Trim();
+		var dot = target.IndexOf('.');
+		var elementName = dot > 0 ? target.Substring(0, dot) : "";
+		if (!IsIdentifier(elementName) || dot == target.Length - 1)
+		{
+			gen.Report(BadPropertyPath, targetAttr, target, "a visual state's Setter names an element and its property, as Target=\"Box.Opacity\" or Target=\"Box.(Grid.Row)\"");
+			return (null, null);
+		}
+		if (!scope.NamedElements.TryGetValue(elementName, out var named))
+		{
+			gen.Report(BadPropertyPath, targetAttr, target, $"'{elementName}' names no x:Name'd element in this view");
+			return (null, null);
+		}
+		if (!TryResolveTargetPath(gen, targetAttr, named.Type, AnimationKind.ObjectKeyFrames, "Setter", out var path, out var valueType, out var propertyField,
+			setterPath: target.Substring(dot + 1)))
+			return (null, null);
+		if (ObjectKeyFrameValue(gen, scope, ownerVar, valueAttr, valueEl, valueType!, target, propertyField) is not { } value)
+			return (null, null);
+
+		var animVar = NewName(gen, "__anim");
+		var keyVar = NewName(gen, "__key");
+		scope.Emit($"var {animVar} = new global::BinaryVibrance.Vysara.Animation.ObjectAnimationUsingKeyFrames();");
+		scope.Emit($"{animVar}.Target = {named.Expr};");
+		scope.Emit($"{animVar}.TargetProperty = {path};");
+		scope.Emit($"var {keyVar} = new global::BinaryVibrance.Vysara.Animation.DiscreteObjectKeyFrame();");
+		scope.Emit($"{keyVar}.Value = {value};");
+		scope.Emit($"{animVar}.KeyFrames.Add({keyVar});");
+		scope.Emit($"{animVar}.Duration = global::System.TimeSpan.Zero;");
+		scope.Emit($"{sbVar}.Children.Add({animVar});");
+		return (DrivenKey(named.Expr, path), targetAttr);
 	}
 
 	// One <Linear|Discrete|EasingDoubleKeyFrame>, added to the animation's keys. Returns its key time in seconds.
@@ -283,15 +393,16 @@ partial class XamlSourceGenerator
 
 	// Resolve a Storyboard.TargetProperty path against the target's type into a PropertyPath expression, checking each
 	// step and that this kind of animation can drive the final property, whose value type is `propertyType`. Reports and
-	// returns false otherwise.
+	// returns false otherwise. For a visual state's Setter, `setterPath` is the path after the element's name in its Target,
+	// `attr`, which is reported on.
 	private static bool TryResolveTargetPath(Gen gen, XAttribute attr, INamedTypeSymbol? targetType, AnimationKind kind,
-		string animationName, out string expr, out ITypeSymbol? propertyType, out IFieldSymbol? propertyField)
+		string animationName, out string expr, out ITypeSymbol? propertyType, out IFieldSymbol? propertyField, string? setterPath = null)
 	{
 		expr = "";
 		propertyType = null;
 		propertyField = null;
-		var raw = attr.Value.Trim();
-		if (raw is "RenderTransform.Translate.X" or "RenderTransform.Translate.Y")
+		var raw = setterPath ?? attr.Value.Trim();
+		if (setterPath is null && raw is "RenderTransform.Translate.X" or "RenderTransform.Translate.Y")
 		{
 			gen.Report(BrushOrTransformShorthand, attr, raw, "names no property: RenderTransform holds a Transform, whose own property the animation drives",
 				$"(UIElement.RenderTransform).(TranslateTransform.{raw[raw.Length - 1]})");

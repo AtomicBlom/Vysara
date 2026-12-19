@@ -51,12 +51,13 @@ internal static class TemplateStates
 	public static Storyboard Background(Control control, Brush brush) => Hold((control, Control.BackgroundProperty, brush));
 
 	/// <summary>The Disabled state of a look that is one border around a presenter: the border's background at
-	/// <paramref name="background"/> and its border at <see cref="DisabledBorder"/>, and the presenter's text at
-	/// <see cref="DisabledForeground"/>, which the content's text inherits.</summary>
-	public static Storyboard Disabled(Border chrome, Brush background, ContentPresenter presenter) => Hold(
+	/// <paramref name="background"/> and its border at <paramref name="border"/>, and the presenter's text at
+	/// <paramref name="foreground"/>, which the content's text inherits. Where a look gives no border or text brush,
+	/// <see cref="DisabledBorder"/> and <see cref="DisabledForeground"/>.</summary>
+	public static Storyboard Disabled(Border chrome, Brush background, ContentPresenter presenter, Brush? border = null, Brush? foreground = null) => Hold(
 		(chrome, Border.BackgroundProperty, background),
-		(chrome, Border.BorderBrushProperty, DisabledBorder),
-		(presenter, ContentPresenter.ForegroundProperty, DisabledForeground));
+		(chrome, Border.BorderBrushProperty, border ?? DisabledBorder),
+		(presenter, ContentPresenter.ForegroundProperty, foreground ?? DisabledForeground));
 
 	/// <summary>A fade of <paramref name="milliseconds"/> between background brushes.</summary>
 	public static BrushTransition Fade(double milliseconds) => new() { Duration = TimeSpan.FromMilliseconds(milliseconds) };

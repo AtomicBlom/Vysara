@@ -251,8 +251,9 @@ partial class XamlSourceGenerator
 					continue;
 				}
 				var stateName = StateName(gen, stateEl);
-				// A state holds one Storyboard; WinUI's setters and triggers are reported rather than dropped.
-				XElement? sbEl = null;
+				// A state holds one Storyboard and one VisualState.Setters, whose setters go in its storyboard (EmitStoryboard);
+				// WinUI's triggers are reported rather than dropped.
+				XElement? sbEl = null, settersEl = null;
 				foreach (var child in stateEl.Elements())
 				{
 					if (IsIgnorable(child, child.Name.Namespace))
@@ -261,15 +262,16 @@ partial class XamlSourceGenerator
 						sbEl = child;
 					else if (child.Name.LocalName == "VisualState.Storyboard" && sbEl is null)
 						sbEl = SingleChild(gen, child, "Storyboard");
+					else if (child.Name.LocalName == "VisualState.Setters" && settersEl is null)
+						settersEl = child;
 					else
 						gen.Report(OutsideSubset, child, $"<{child.Name.LocalName}> in a VisualState", child.Name.LocalName switch
 						{
-							"VisualState.Setters" => " (write the values as animations in the state's Storyboard)",
 							"VisualState.StateTriggers" => " (go to the state from code with VisualStateManager.GoToState)",
-							_ => " (a state holds one Storyboard)",
+							_ => " (a state holds one Storyboard and one VisualState.Setters)",
 						});
 				}
-				var sbExpr = sbEl is null ? "null" : EmitStoryboard(gen, scope, ownerVar, sbEl);
+				var sbExpr = sbEl is null && settersEl is null ? "null" : EmitStoryboard(gen, scope, ownerVar, sbEl, settersEl);
 				scope.Emit($"{groupVar}.States.Add(new global::BinaryVibrance.Vysara.Animation.VisualState {{ Name = {Quote(stateName)}, Storyboard = {sbExpr} }});");
 			}
 			scope.Emit($"{groupsVar}.Add({groupVar});");

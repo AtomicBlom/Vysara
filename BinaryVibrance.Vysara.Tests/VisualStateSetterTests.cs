@@ -1,0 +1,305 @@
+using System.Numerics;
+using BinaryVibrance.Vysara.Animation;
+using BinaryVibrance.Vysara.Controls;
+using BinaryVibrance.Vysara.Media;
+
+namespace BinaryVibrance.Vysara.Tests;
+
+/// <summary>
+/// WinUI's <c>&lt;VisualState.Setters&gt;</c>: <c>&lt;Setter Target="Name.Property" Value="…" /&gt;</c>, an attached property
+/// written <c>Name.(Grid.Column)</c>, values converted as an object keyframe's are, <c>{StaticResource}</c> and
+/// <c>&lt;Setter.Value&gt;</c> included. A setter holds its value while its state is current, over a local value as an
+/// animation does, and releases it when the state is left, with transitions or without and with no clock, exactly as a
+/// zero-time <c>DiscreteObjectKeyFrame</c> does, which is what the generator makes it. WinUI applies a state's setters and
+/// then begins its storyboard, so where an animation of the state sets a property a setter does too, the animation wins; it
+/// does here, coming after the setters in the storyboard. Two setters of one state setting one property are reported.
+/// </summary>
+public sealed class VisualStateSetterTests
+{
+	private static readonly Vector2 Surface = new(200f, 100f);
+
+	private static (Sample.StateSettersView View, UIHost Host) Hosted()
+	{
+		var view = new Sample.StateSettersView();
+		view.InitializeComponent();
+		var host = new UIHost();
+		host.CreateRoot(UILayer.Default).Root.Content = view.Root;
+		host.Tick(0, 0f, Surface);
+		return (view, host);
+	}
+
+	[Test]
+	[Arguments(true)]
+	[Arguments(false)]
+	public void A_states_setters_hold_while_it_is_current_and_are_released_when_it_is_left(bool useTransitions)
+	{
+		var (view, host) = Hosted();
+		var ownBackground = view.Panel.Background;
+
+		VisualStateManager.GoToState(view.Switch, "Marked", useTransitions).ShouldBeTrue();
+		host.Tick(0, 0f, Surface);
+		view.Panel.Background.ShouldBeSameAs(view.Switch.FindResource("Mark"));
+		Grid.GetColumn(view.Panel).ShouldBe(1);
+		view.Caption.Text.ShouldBe("Marked");
+
+		VisualStateManager.GoToState(view.Switch, "Unmarked", useTransitions).ShouldBeTrue();
+		host.Tick(0, 0f, Surface);
+		view.Panel.Background.ShouldBeSameAs(ownBackground);
+		Grid.GetColumn(view.Panel).ShouldBe(0);
+		view.Caption.Text.ShouldBe("Plain");
+	}
+
+	[Test]
+	public void A_setter_holds_over_a_local_value_which_shows_once_the_state_is_left()
+	{
+		var (view, host) = Hosted();
+
+		VisualStateManager.GoToState(view.Switch, "Marked", useTransitions: false).ShouldBeTrue();
+		view.Caption.Text = "Local";
+		host.Tick(0, 0f, Surface);
+		view.Caption.Text.ShouldBe("Marked");
+
+		VisualStateManager.GoToState(view.Switch, "Unmarked", useTransitions: false).ShouldBeTrue();
+		view.Caption.Text.ShouldBe("Local");
+	}
+
+	[Test]
+	public void A_detached_views_setters_apply_at_once_and_are_released_on_leaving()
+	{
+		var view = new Sample.StateSettersView();
+		view.InitializeComponent(); // never attached: no clock
+
+		VisualStateManager.GoToState(view.Switch, "Marked", useTransitions: true).ShouldBeTrue();
+		Grid.GetColumn(view.Panel).ShouldBe(1);
+		view.Caption.Text.ShouldBe("Marked");
+		VisualStateManager.GoToState(view.Switch, "Unmarked", useTransitions: true).ShouldBeTrue();
+		Grid.GetColumn(view.Panel).ShouldBe(0);
+		view.Caption.Text.ShouldBe("Plain");
+	}
+
+	[Test]
+	public void Setters_and_a_storyboard_of_one_state_run_together()
+	{
+		var (view, host) = Hosted();
+
+		VisualStateManager.GoToState(view.Switch, "Hidden", useTransitions: true).ShouldBeTrue();
+		host.Tick(0, 0f, Surface);
+		view.Panel.Visibility.ShouldBe(Visibility.Collapsed);
+		host.Tick(0.25, 0f, Surface);
+		view.Caption.Opacity.ShouldBe(0.5f, 1e-6f);
+		view.Panel.Visibility.ShouldBe(Visibility.Collapsed);
+
+		VisualStateManager.GoToState(view.Switch, "Shown", useTransitions: true).ShouldBeTrue();
+		host.Tick(0, 0f, Surface);
+		view.Panel.Visibility.ShouldBe(Visibility.Visible);
+		view.Caption.Opacity.ShouldBe(1f);
+	}
+
+	// Dim's setter makes the board 0.2 and its storyboard animates it from 0.4 to 0.8: as in WinUI, where the setters apply
+	// and then the storyboard begins, the animation shows throughout, and holds its end once done.
+	[Test]
+	public void An_animation_of_a_property_a_setter_of_its_state_sets_wins()
+	{
+		var (view, host) = Hosted();
+
+		VisualStateManager.GoToState(view.Switch, "Dim", useTransitions: true).ShouldBeTrue();
+		host.Tick(0, 0f, Surface);
+		view.Board.Opacity.ShouldBe(0.4f, 1e-6f);
+		host.Tick(0.25, 0f, Surface);
+		view.Board.Opacity.ShouldBe(0.6f, 1e-6f);
+		host.Tick(0.5, 0f, Surface);
+		view.Board.Opacity.ShouldBe(0.8f, 1e-6f);
+		host.Tick(1, 0f, Surface);
+		view.Board.Opacity.ShouldBe(0.8f, 1e-6f);
+
+		VisualStateManager.GoToState(view.Switch, "Bright", useTransitions: true).ShouldBeTrue();
+		host.Tick(0, 0f, Surface);
+		view.Board.Opacity.ShouldBe(1f);
+	}
+
+	[Test]
+	public void Without_transitions_or_a_clock_the_animation_of_a_property_a_setter_sets_shows_its_end()
+	{
+		var (view, host) = Hosted();
+		VisualStateManager.GoToState(view.Switch, "Dim", useTransitions: false).ShouldBeTrue();
+		host.Tick(0, 0f, Surface);
+		view.Board.Opacity.ShouldBe(0.8f, 1e-6f);
+		VisualStateManager.GoToState(view.Switch, "Bright", useTransitions: false).ShouldBeTrue();
+		host.Tick(0, 0f, Surface);
+		view.Board.Opacity.ShouldBe(1f);
+
+		var detached = new Sample.StateSettersView();
+		detached.InitializeComponent(); // never attached: no clock
+		VisualStateManager.GoToState(detached.Switch, "Dim", useTransitions: true).ShouldBeTrue();
+		detached.Board.Opacity.ShouldBe(0.8f, 1e-6f);
+		VisualStateManager.GoToState(detached.Switch, "Bright", useTransitions: true).ShouldBeTrue();
+		detached.Board.Opacity.ShouldBe(1f);
+	}
+
+	// --- Generator ---
+
+	private const string CodeBehind = "namespace Demo { public partial class V { } }";
+
+	// A view with a Border "Box" in a Grid and a TextBlock "Label", and one visual state holding `content`: its setters and
+	// storyboard.
+	private static string View(string content) => $$"""
+		<StackPanel xmlns="https://github.com/AtomicBlom/Vysara/ui"
+		            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+		            x:Class="Demo.V">
+		  <Grid>
+		    <Border x:Name="Box" Width="10" Height="10" Background="#FF0000" />
+		  </Grid>
+		  <TextBlock x:Name="Label" Text="Hi" />
+		  <ContentControl x:Name="Host">
+		    <ContentControl.Resources>
+		      <SolidColorBrush x:Key="Accent" Color="#00FF00" />
+		    </ContentControl.Resources>
+		    <VisualStateManager.VisualStateGroups>
+		      <VisualStateGroup x:Name="G">
+		        <VisualState x:Name="A" />
+		        <VisualState x:Name="S">
+		          {{content}}
+		        </VisualState>
+		      </VisualStateGroup>
+		    </VisualStateManager.VisualStateGroups>
+		  </ContentControl>
+		</StackPanel>
+		""";
+
+	private static string Setters(string setters) => $"<VisualState.Setters>{setters}</VisualState.Setters>";
+
+	[Test]
+	public void A_setter_becomes_a_zero_time_object_keyframe_in_the_states_storyboard()
+	{
+		var xaml = View(Setters("""
+			<Setter Target="Box.Visibility" Value="Collapsed" />
+			<Setter Target="Box.(Grid.Row)" Value="2" />
+			<Setter Target="Box.Background" Value="{StaticResource Accent}" />
+			<Setter Target="Label.Text"><Setter.Value>Bye</Setter.Value></Setter>
+			<Setter Target="Label.(UIElement.Opacity)" Value="0.5" />
+			"""));
+		var result = XamlGeneratorHarness.Run(xaml, CodeBehind);
+		var code = result.AllGeneratedText();
+
+		result.DiagnosticIds().ShouldBeEmpty();
+		code.ShouldContain("new global::BinaryVibrance.Vysara.Animation.VisualState { Name = \"A\", Storyboard = null }");
+		code.ShouldContain("new global::BinaryVibrance.Vysara.Animation.VisualState { Name = \"S\", Storyboard = __sb");
+		code.ShouldContain(".Target = Box;");
+		code.ShouldContain(".TargetProperty = new global::BinaryVibrance.Vysara.Animation.PropertyPath(global::BinaryVibrance.Vysara.UIElement.VisibilityProperty);");
+		code.ShouldContain(".TargetProperty = new global::BinaryVibrance.Vysara.Animation.PropertyPath(global::BinaryVibrance.Vysara.Controls.Grid.RowProperty);");
+		code.ShouldContain(".Value = global::BinaryVibrance.Vysara.Visibility.Collapsed;");
+		code.ShouldContain(".Value = 2;");
+		code.ShouldContain(".Value = (Host.FindResource(\"Accent\")) as global::BinaryVibrance.Vysara.Media.Brush;");
+		code.ShouldContain(".Value = \"Bye\";");
+		code.ShouldContain(".Value = 0.5f;");
+		code.ShouldContain(".Duration = global::System.TimeSpan.Zero;");
+		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
+	}
+
+	[Test]
+	public void Setters_join_the_animations_of_the_states_storyboard()
+	{
+		var xaml = View(Setters("""<Setter Target="Box.Visibility" Value="Collapsed" />""") + """
+			<Storyboard>
+			  <DoubleAnimation Storyboard.TargetName="Label" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:1" />
+			</Storyboard>
+			""");
+		var result = XamlGeneratorHarness.Run(xaml, CodeBehind);
+		var code = result.AllGeneratedText();
+
+		result.DiagnosticIds().ShouldBeEmpty();
+		// One storyboard holds both: the setter's animation, then the storyboard's.
+		code.Split("new global::BinaryVibrance.Vysara.Animation.Storyboard()").Length.ShouldBe(2);
+		code.IndexOf("new global::BinaryVibrance.Vysara.Animation.ObjectAnimationUsingKeyFrames()", StringComparison.Ordinal)
+			.ShouldBeLessThan(code.IndexOf("new global::BinaryVibrance.Vysara.Animation.DoubleAnimation()", StringComparison.Ordinal));
+		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
+	}
+
+	[Test]
+	public void A_setter_in_a_ControlTemplate_targets_its_part()
+	{
+		var xaml = """
+			<StackPanel xmlns="https://github.com/AtomicBlom/Vysara/ui"
+			            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			            x:Class="Demo.V">
+			  <ContentControl>
+			    <ContentControl.Template>
+			      <ControlTemplate TargetType="ContentControl">
+			        <Border x:Name="Chrome">
+			          <VisualStateManager.VisualStateGroups>
+			            <VisualStateGroup x:Name="CommonStates">
+			              <VisualState x:Name="Normal" />
+			              <VisualState x:Name="PointerOver">
+			                <VisualState.Setters>
+			                  <Setter Target="Chrome.Background" Value="Teal" />
+			                </VisualState.Setters>
+			              </VisualState>
+			            </VisualStateGroup>
+			          </VisualStateManager.VisualStateGroups>
+			          <ContentPresenter Content="{TemplateBinding Content}" />
+			        </Border>
+			      </ControlTemplate>
+			    </ContentControl.Template>
+			  </ContentControl>
+			</StackPanel>
+			""";
+
+		XamlGeneratorHarness.Run(xaml, CodeBehind).DiagnosticIds().ShouldBeEmpty();
+		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
+	}
+
+	[Test]
+	[Arguments("""<Setter Target="Nobody.Opacity" Value="0" />""", "VYSARA021")]                 // names no element
+	[Arguments("""<Setter Target="Opacity" Value="0" />""", "VYSARA021")]                        // no element at all
+	[Arguments("""<Setter Target="(Grid.Row)" Value="1" />""", "VYSARA021")]
+	[Arguments("""<Setter Target="Box." Value="1" />""", "VYSARA021")]
+	[Arguments("""<Setter Target="Box.Nope" Value="0" />""", "VYSARA021")]                       // no such property
+	[Arguments("""<Setter Target="Box.(Grid.Nope)" Value="0" />""", "VYSARA021")]
+	[Arguments("""<Setter Target="Box.(UIElement.Visibility).(UIElement.Opacity)" Value="0" />""", "VYSARA021")]
+	[Arguments("""<Setter Target="Box.Visibility" Value="Sideways" />""", "VYSARA012")]           // not a member of Visibility
+	[Arguments("""<Setter Target="Box.(Grid.Row)" Value="lots" />""", "VYSARA012")]
+	[Arguments("""<Setter Target="Box.Visibility" Value="{x:Bind Nope}" />""", "VYSARA007")]      // markup outside the subset
+	[Arguments("""<Setter Target="Box.Visibility" />""", "VYSARA020")]                           // no value
+	[Arguments("""<Setter Value="Collapsed" />""", "VYSARA020")]                                 // no target
+	[Arguments("""<Setter Target="Box.Visibility" Value="Visible"><Setter.Value>Collapsed</Setter.Value></Setter>""", "VYSARA020")] // two values
+	[Arguments("""<Setter Target="Box.Background"><Setter.Value><TranslateTransform /></Setter.Value></Setter>""", "VYSARA020")] // not a brush
+	[Arguments("""<Setter Property="Opacity" Value="0" />""", "VYSARA025")]                      // a style's form
+	[Arguments("""<Setter Target="Box.Visibility" Value="Collapsed" Bogus="1" />""", "VYSARA004")]
+	[Arguments("""<DiscreteObjectKeyFrame KeyTime="0" Value="1" />""", "VYSARA020")]              // not a setter
+	[Arguments("""<Setter Target="Box.Opacity" Value="0" /><Setter Target="Box.(UIElement.Opacity)" Value="1" />""", "VYSARA025")] // set twice
+	public void A_bad_setter_diagnoses(string setters, string id) =>
+		XamlGeneratorHarness.Run(View(Setters(setters)), CodeBehind).DiagnosticIds().ShouldBe([id]);
+
+	[Test]
+	public void A_setter_and_an_animation_of_one_property_compile_with_the_animation_after_the_setter()
+	{
+		var xaml = View(Setters("""<Setter Target="Box.Opacity" Value="0" />""") + """
+			<Storyboard>
+			  <DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="(UIElement.Opacity)" To="1" Duration="0:0:1" />
+			</Storyboard>
+			""");
+		var result = XamlGeneratorHarness.Run(xaml, CodeBehind);
+		var code = result.AllGeneratedText();
+
+		result.DiagnosticIds().ShouldBeEmpty();
+		code.IndexOf("new global::BinaryVibrance.Vysara.Animation.ObjectAnimationUsingKeyFrames()", StringComparison.Ordinal)
+			.ShouldBeLessThan(code.IndexOf("new global::BinaryVibrance.Vysara.Animation.DoubleAnimation()", StringComparison.Ordinal));
+		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
+	}
+
+	[Test]
+	public void A_bad_setter_value_names_the_target_and_its_type()
+	{
+		var diagnostic = XamlGeneratorHarness.Run(View(Setters("""<Setter Target="Box.Visibility" Value="Sideways" />""")), CodeBehind)
+			.Diagnostics.ShouldHaveSingleItem();
+		diagnostic.GetMessage().ShouldBe("'Sideways' is not a valid value for property 'Box.Visibility' of type 'BinaryVibrance.Vysara.Visibility': expected a member of Visibility");
+	}
+
+	[Test]
+	public void A_target_naming_no_element_says_so()
+	{
+		var diagnostic = XamlGeneratorHarness.Run(View(Setters("""<Setter Target="Nobody.Opacity" Value="0" />""")), CodeBehind)
+			.Diagnostics.ShouldHaveSingleItem();
+		diagnostic.GetMessage().ShouldBe("Property path 'Nobody.Opacity' does not resolve: 'Nobody' names no x:Name'd element in this view");
+	}
+}

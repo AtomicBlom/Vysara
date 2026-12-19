@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	x:Bind paths that start at a static member through an xmlns prefix, as WinUI's do: a constant, the fields of a static
+	tuple, a static property's object followed OneWay and written TwoWay, a function of one, and the same in a template,
+	where no item is needed to read them. StaticPathBindingTests runs it.
+-->
+<StackPanel xmlns="https://github.com/AtomicBlom/Vysara/ui"
+			xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			xmlns:local="using:BinaryVibrance.Vysara.Tests.Sample"
+			x:Class="BinaryVibrance.Vysara.Tests.Sample.StaticPathView">
+	<TextBlock x:Name="Heading" Text="{x:Bind local:StaticSettings.Title}" />
+	<Slider x:Name="Gain" Minimum="{x:Bind local:StaticSettings.GainRange.Least}" Maximum="{x:Bind local:StaticSettings.GainRange.Most}" />
+	<TextBlock x:Name="Profile" Text="{x:Bind local:StaticSettings.Current.Name, Mode=OneWay}" />
+	<TextBlock x:Name="Shouted" Text="{x:Bind local:StaticSettings.Shout(local:StaticSettings.Current.Name), Mode=OneWay}" />
+	<TextBox x:Name="Editor" Text="{x:Bind local:StaticSettings.Current.Name, Mode=TwoWay}" />
+	<ItemsControl x:Name="Rows" ItemsSource="{x:Bind Items}">
+		<ItemsControl.ItemTemplate>
+			<DataTemplate x:DataType="x:String">
+				<StackPanel>
+					<TextBlock Text="{x:Bind local:StaticSettings.Title}" />
+					<TextBlock Text="{x:Bind local:StaticSettings.Current.Name, Mode=OneWay}" />
+				</StackPanel>
+			</DataTemplate>
+		</ItemsControl.ItemTemplate>
+	</ItemsControl>
+</StackPanel>

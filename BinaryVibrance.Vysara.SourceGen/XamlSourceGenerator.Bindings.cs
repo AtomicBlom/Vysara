@@ -79,12 +79,10 @@ partial class XamlSourceGenerator
 		}
 		else
 		{
-			if (!TryResolvePath(rootType, spec.Path, out var resultTypes, out leafType))
-			{
-				gen.Report(BindPathUnresolved, attr, string.Join(".", spec.Path), rootName);
+			if (ResolveBindPath(gen, attr, rootType, rootName, spec.Path) is not { } resolved)
 				return null;
-			}
-			path = new BindPath(spec.Path, resultTypes);
+			path = resolved;
+			leafType = path.Leaf;
 		}
 		if (!ForwardConversion(gen, attr, prop, leafType, out var toVisibility))
 			return null;
@@ -109,7 +107,7 @@ partial class XamlSourceGenerator
 		var reason = path.Length == 0 ? "a template's item itself has no path to write to"
 			: toVisibility ? "a Visibility does not convert back to a bool"
 			: WriteBackFormat(gen, prop.Type, leafType) is not { } format ? $"a {prop.Type.ToDisplayString()} does not convert to the source's {leafType.ToDisplayString()}"
-			: !IsWritable(path.Length == 1 ? rootType : path.ResultTypes[path.Length - 2], path.Segments[path.Length - 1]) ? $"'{path.Segments[path.Length - 1]}' has no setter"
+			: !IsWritable(path.Length == 1 ? path.StaticOwner ?? rootType : path.ResultTypes[path.Length - 2], path.Segments[path.Length - 1]) ? $"'{path.Segments[path.Length - 1]}' has no setter"
 			: null;
 		if (reason is not null)
 		{
@@ -149,12 +147,9 @@ partial class XamlSourceGenerator
 		var arguments = new BindPath[spec.Arguments.Count];
 		for (var i = 0; i < arguments.Length; i++)
 		{
-			if (!TryResolvePath(rootType, spec.Arguments[i], out var resultTypes, out _))
-			{
-				gen.Report(BindPathUnresolved, attr, string.Join(".", spec.Arguments[i]), rootName);
+			if (ResolveBindPath(gen, attr, rootType, rootName, spec.Arguments[i]) is not { } argument)
 				return null;
-			}
-			arguments[i] = new BindPath(spec.Arguments[i], resultTypes);
+			arguments[i] = argument;
 		}
 
 		var named = owner.GetMembers(methodName).OfType<IMethodSymbol>().Where(m => m.MethodKind == MethodKind.Ordinary).ToList();
@@ -196,6 +191,68 @@ partial class XamlSourceGenerator
 			OneWay = spec.OneWay,
 			ToVisibility = toVisibility,
 		};
+	}
+
+	// A binding's path, or a function's argument path, resolved: read from the binding's root (`rootType`, named `rootName`
+	// in a diagnostic), or, as WinUI's x:Bind takes it, from a static property or field of the type its xmlns prefix names
+	// (local:Settings.Current.Name), which needs no root, so it reads the same on a page and in any template. The members
+	// after the first are read from what it holds, as a root's are. Reports and returns null where it does not resolve.
+	private static BindPath? ResolveBindPath(Gen gen, XAttribute attr, INamedTypeSymbol? rootType, string rootName, PathSpec spec)
+	{
+		if (spec.Owner is null)
+		{
+			if (TryResolvePath(rootType, spec.Segments, out var resultTypes, out _))
+				return new BindPath(spec.Segments, resultTypes);
+			gen.Report(BindPathUnresolved, attr, spec.ToString(), rootName);
+			return null;
+		}
+
+		if (ResolveTypeName(gen, attr.Parent!, spec.Owner) is not { } owner)
+		{
+			gen.Report(BadXBind, attr, attr.Value.Trim(), $"'{spec.Owner}' names no type (a type is named through its xmlns prefix, as xmlns:local=\"using:App.Views\")");
+			return null;
+		}
+		var first = spec.Segments[0];
+		if (FindStaticReadable(owner, first) is not ({ } member, { } firstType))
+		{
+			if (FindReadable(owner, first) is not null)
+				gen.Report(BadXBind, attr, attr.Value.Trim(), $"'{first}' is not a static member of {owner.ToDisplayString()} (a path through a type's xmlns prefix starts at a static property or field)");
+			else
+				gen.Report(BindPathUnresolved, attr, spec.ToString(), owner.ToDisplayString());
+			return null;
+		}
+		if (!gen.Compilation.IsSymbolAccessibleWithin(member, GeneratedClass(gen)))
+		{
+			gen.Report(BadXBind, attr, attr.Value.Trim(), $"{owner.ToDisplayString()}.{first} is not one the view can read");
+			return null;
+		}
+		ITypeSymbol[] rest = [];
+		if (spec.Length > 1 && (firstType is not INamedTypeSymbol held || !TryResolvePath(held, spec.Segments.Skip(1).ToArray(), out rest, out _)))
+		{
+			gen.Report(BindPathUnresolved, attr, spec.ToString(), owner.ToDisplayString());
+			return null;
+		}
+		return new BindPath(spec.Segments, [firstType, .. rest]) { StaticOwner = owner };
+	}
+
+	// `owner`'s static property with a getter, or static field (a constant among them), named `name`, declared on it or a
+	// base: what is read (the getter, or the field) and the type it reads; null where there is none.
+	private static (ISymbol Read, ITypeSymbol Type)? FindStaticReadable(INamedTypeSymbol owner, string name)
+	{
+		for (INamedTypeSymbol? t = owner; t is not null; t = t.BaseType)
+		{
+			foreach (var member in t.GetMembers(name))
+			{
+				switch (member)
+				{
+					case IPropertySymbol { IsStatic: true, IsIndexer: false, GetMethod: { } getter } property:
+						return (getter, property.Type);
+					case IFieldSymbol { IsStatic: true } field:
+						return (field, field.Type);
+				}
+			}
+		}
+		return null;
 	}
 
 	// Whether a value of `source` reaches the property: as it is, or a bool shown as a Visibility, as WinUI's x:Bind
@@ -328,7 +385,7 @@ partial class XamlSourceGenerator
 			var arg = b.Arguments[k];
 			if (arg.Length == 1)
 			{
-				args.Add($"{root}.{arg.Segments[0]}");
+				args.Add($"{arg.Root(root)}.{arg.Segments[0]}");
 				continue;
 			}
 			var owner = PathRead(root, arg, arg.Length - 1);
@@ -352,11 +409,12 @@ partial class XamlSourceGenerator
 		return $"{{ if ({string.Join(" && ", checks)}) {assign}{otherwise} }}";
 	}
 
-	// The first `count` segments of `path` read from `root`, each reference-typed member read null-conditionally so a null
+	// The first `count` segments of `path` read from `root`, or from the path's static owner where it starts at one, each
+	// reference-typed member read null-conditionally so a null
 	// anywhere up the chain yields null rather than throwing.
 	private static string PathRead(string root, BindPath path, int count)
 	{
-		var sb = new StringBuilder(root);
+		var sb = new StringBuilder(path.Root(root));
 		for (var i = 0; i < count; i++)
 			sb.Append(i == 0 || !path.ResultTypes[i - 1].IsReferenceType ? "." : "?.").Append(path.Segments[i]);
 		return sb.ToString();
@@ -373,7 +431,7 @@ partial class XamlSourceGenerator
 		var leaf = path.Segments[path.Length - 1];
 		if (path.Length > 1 && path.ResultTypes[path.Length - 2].IsReferenceType)
 			return $"if ({PathRead("_root", path, path.Length - 1)} is {{ }} __o) __o.{leaf} = {rhs};";
-		var sb = new StringBuilder("_root");
+		var sb = new StringBuilder(path.Root("_root"));
 		foreach (var segment in path.Segments)
 			sb.Append('.').Append(segment);
 		return $"{sb} = {rhs};";
