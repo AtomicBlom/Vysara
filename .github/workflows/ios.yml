@@ -5,10 +5,13 @@ name: iOS
 # pages are drawn by the CPU rasterizer, as on Windows, so this checks the iOS host and the libraries' runtime on iOS
 # (HarfBuzz's native library among them), not a GPU. A page that does not draw, or draws another page than the one asked
 # for, fails the run after every page has had its turn. Warnings are errors, MSBuild's included, as in the CI workflow.
+#
+# A release check, not a per-change one: it runs when a release-candidate tag (rc/1.0.0, say) is pushed, before
+# anything is deployed, or when it is run by hand. Pull requests and pushes to main don't run it, because a Mac is slow
+# to get and most changes don't reach the iOS host.
 on:
   push:
-    branches: [main]
-  pull_request:
+    tags: ['rc/**']
   workflow_dispatch:
 
 permissions:
