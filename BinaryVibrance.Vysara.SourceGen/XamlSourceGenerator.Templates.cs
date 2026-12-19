@@ -240,19 +240,28 @@ partial class XamlSourceGenerator
 			var groupVar = NewName(gen, "__vsgrp");
 			var groupName = StateName(gen, groupEl);
 			scope.Emit($"var {groupVar} = new global::BinaryVibrance.Vysara.Animation.VisualStateGroup {{ Name = {Quote(groupName)} }};");
+			// The group's states by name, which its transitions' From and To are checked against, ignoring case as WinUI matches
+			// them; its transitions are emitted after its states, wherever they are written.
+			var stateNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			XElement? transitionsEl = null;
 			foreach (var stateEl in groupEl.Elements())
 			{
 				if (IsIgnorable(stateEl, stateEl.Name.Namespace))
 					continue;
+				if (stateEl.Name.LocalName == "VisualStateGroup.Transitions" && transitionsEl is null)
+				{
+					transitionsEl = stateEl;
+					continue;
+				}
 				if (stateEl.Name.LocalName != "VisualState")
 				{
-					gen.Report(OutsideSubset, stateEl, $"<{stateEl.Name.LocalName}> in a VisualStateGroup", stateEl.Name.LocalName == "VisualStateGroup.Transitions"
-						? " (states change at once, or by their own storyboards' timing)" : " (a group holds VisualStates)");
+					gen.Report(OutsideSubset, stateEl, $"<{stateEl.Name.LocalName}> in a VisualStateGroup",
+						" (a group holds VisualStates and one VisualStateGroup.Transitions)");
 					continue;
 				}
 				var stateName = StateName(gen, stateEl);
-				// A state holds one Storyboard and one VisualState.Setters, whose setters go in its storyboard (EmitStoryboard);
-				// WinUI's triggers are reported rather than dropped.
+				stateNames.Add(stateName);
+				// A state holds one Storyboard and one VisualState.Setters; WinUI's triggers are reported rather than dropped.
 				XElement? sbEl = null, settersEl = null;
 				foreach (var child in stateEl.Elements())
 				{
@@ -271,12 +280,80 @@ partial class XamlSourceGenerator
 							_ => " (a state holds one Storyboard and one VisualState.Setters)",
 						});
 				}
-				var sbExpr = sbEl is null && settersEl is null ? "null" : EmitStoryboard(gen, scope, ownerVar, sbEl, settersEl);
-				scope.Emit($"{groupVar}.States.Add(new global::BinaryVibrance.Vysara.Animation.VisualState {{ Name = {Quote(stateName)}, Storyboard = {sbExpr} }});");
+				var sbExpr = sbEl is null ? "null" : EmitStoryboard(gen, scope, ownerVar, sbEl);
+				var stateVar = NewName(gen, "__vs");
+				scope.Emit($"var {stateVar} = new global::BinaryVibrance.Vysara.Animation.VisualState {{ Name = {Quote(stateName)}, Storyboard = {sbExpr} }};");
+				if (settersEl is not null)
+					EmitStateSetters(gen, scope, ownerVar, stateVar, settersEl);
+				scope.Emit($"{groupVar}.States.Add({stateVar});");
 			}
+			if (transitionsEl is not null)
+				EmitVisualTransitions(gen, scope, ownerVar, groupVar, groupName, stateNames, transitionsEl);
 			scope.Emit($"{groupsVar}.Add({groupVar});");
 		}
 		scope.Emit($"global::BinaryVibrance.Vysara.Animation.VisualStateManager.SetVisualStateGroups({ownerVar}, {groupsVar});");
+	}
+
+	// A group's <VisualStateGroup.Transitions>: each <VisualTransition From="A" To="B" GeneratedDuration="0:0:0.2"> added to
+	// the group's Transitions (`groupVar`), with its <VisualTransition.GeneratedEasingFunction> and its <Storyboard>, written
+	// as its content or in <VisualTransition.Storyboard>. A From or To that names no state of the group (`stateNames`) is
+	// reported; an empty one names none, as in WinUI.
+	private static void EmitVisualTransitions(Gen gen, Scope scope, string ownerVar, string groupVar, string groupName,
+		HashSet<string> stateNames, XElement transitionsEl)
+	{
+		if (TextContent(transitionsEl) is not null)
+			gen.Report(BadPropertyElement, transitionsEl, "VisualStateGroup.Transitions (it holds VisualTransitions, not text)");
+		var transitionType = gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.Animation.VisualTransition")!;
+		foreach (var transitionEl in ObjectChildren(transitionsEl))
+		{
+			if (transitionEl.Name.LocalName != "VisualTransition")
+			{
+				gen.Report(BadPropertyElement, transitionEl, $"VisualStateGroup.Transitions holding a {transitionEl.Name.LocalName} (it holds VisualTransitions)");
+				continue;
+			}
+			var transitionVar = NewName(gen, "__vt");
+			scope.Emit($"var {transitionVar} = new global::BinaryVibrance.Vysara.Animation.VisualTransition();");
+			foreach (var attr in transitionEl.Attributes())
+			{
+				if (attr.IsNamespaceDeclaration || IsIgnorable(transitionEl, attr.Name.Namespace) || IsDirective(gen, transitionEl, attr))
+					continue;
+				switch (attr.Name.LocalName)
+				{
+					case "From" or "To":
+						if (attr.Value.Length == 0)
+							break;
+						if (!stateNames.Contains(attr.Value))
+							gen.Report(UnknownVisualState, attr, attr.Name.LocalName, attr.Value, groupName);
+						scope.Emit($"{transitionVar}.{attr.Name.LocalName} = {Quote(attr.Value)};");
+						break;
+					case "GeneratedDuration":
+						EmitObjectAttribute(gen, scope, transitionVar, transitionType, attr);
+						break;
+					default:
+						gen.Report(UnknownProperty, attr, "VisualTransition", attr.Name.LocalName);
+						break;
+				}
+			}
+			XElement? sbEl = null;
+			foreach (var child in ObjectChildren(transitionEl))
+			{
+				var local = child.Name.LocalName;
+				if (local == "VisualTransition.GeneratedEasingFunction")
+					EmitEasingFunction(gen, scope, $"{transitionVar}.GeneratedEasingFunction", child);
+				else if (local == "Storyboard" && sbEl is null)
+					sbEl = child;
+				else if (local == "VisualTransition.Storyboard" && sbEl is null)
+					sbEl = SingleChild(gen, child, "Storyboard");
+				else
+					gen.Report(OutsideSubset, child, $"<{local}> in a VisualTransition",
+						" (a transition holds one Storyboard and one VisualTransition.GeneratedEasingFunction)");
+			}
+			if (TextContent(transitionEl) is not null)
+				gen.Report(BadPropertyElement, transitionEl, "VisualTransition (it holds a Storyboard, not text)");
+			if (sbEl is not null)
+				scope.Emit($"{transitionVar}.Storyboard = {EmitStoryboard(gen, scope, ownerVar, sbEl)};");
+			scope.Emit($"{groupVar}.Transitions.Add({transitionVar});");
+		}
 	}
 
 	// A visual state's or group's name: x:Name, as WinUI markup writes it. A bare Name is reported: WinUI's is read-only,

@@ -44,8 +44,13 @@ public sealed class AnimationClock
 	// Running tweens. A finished tween goes back to its type's pool, so a steady stream of tweens allocates nothing.
 	private readonly List<TweenEntry> _tweens = [];
 
-	/// <summary>True while any storyboard or tween is running (lets the host know a repaint may be needed).</summary>
-	public bool HasActiveClocks => _active.Count > 0 || _tweens.Count > 0;
+	// Visual transitions under way (VisualStateManager): each finishes, entering its state, once its own storyboard and the
+	// one generated for it have run and its GeneratedDuration has passed.
+	private readonly List<VisualTransitionRun> _transitions = [];
+
+	/// <summary>True while any storyboard, tween or visual transition is running (lets the host know a repaint may be
+	/// needed).</summary>
+	public bool HasActiveClocks => _active.Count > 0 || _tweens.Count > 0 || _transitions.Count > 0;
 
 	/// <summary>Start (or restart) <paramref name="storyboard"/> from time zero. Each animation with no <c>From</c>
 	/// starts at the value its target shows now, so a storyboard that takes over a property mid-animation continues
@@ -63,9 +68,9 @@ public sealed class AnimationClock
 	/// property another storyboard has since taken over (<see cref="Begin"/>) is left to it.</summary>
 	public void Stop(Storyboard storyboard) => StopExcept(storyboard, keep: null);
 
-	/// <summary>As <see cref="Stop(Storyboard)"/>, leaving alone each property <paramref name="keep"/> animates: for a visual
+	/// <summary>As <see cref="Stop(Storyboard)"/>, leaving alone each property <paramref name="keep"/> keeps: for a visual
 	/// state left for one that began on another clock, or with none, which has taken nothing over here.</summary>
-	internal void StopExcept(Storyboard storyboard, Storyboard? keep)
+	internal void StopExcept(Storyboard storyboard, IKeepsProperties? keep)
 	{
 		Remove(_active, storyboard, release: true, keep);
 		Remove(_holding, storyboard, release: true, keep);
@@ -179,8 +184,8 @@ public sealed class AnimationClock
 	// Drop the entries of `list` that run or hold `storyboard`, releasing its targets first when `release` is set, and
 	// with them any holding entry whose storyboard has been collected. Kept values are released anyway where the
 	// animation's binding has moved to another object, since nothing of this storyboard drives the old one any more. A
-	// property `keep` animates is not released.
-	private void Remove(List<Entry> list, Storyboard storyboard, bool release, Storyboard? keep = null)
+	// property `keep` keeps is not released.
+	private void Remove(List<Entry> list, Storyboard storyboard, bool release, IKeepsProperties? keep = null)
 	{
 		for (var i = list.Count - 1; i >= 0; i--)
 		{
@@ -260,35 +265,71 @@ public sealed class AnimationClock
 	}
 
 	// Release each target the entry's storyboard still drives: not one released as it finished (FillBehavior.Stop), nor
-	// one a later animation has taken over, nor one `keep` animates. With `movedOnly`, only those whose binding has moved to
-	// another object.
-	private static void Release(Entry entry, Storyboard storyboard, bool movedOnly = false, Storyboard? keep = null)
+	// one a later animation or a visual state's setter has taken over, nor one `keep` keeps. With `movedOnly`, only those
+	// whose binding has moved to another object.
+	private static void Release(Entry entry, Storyboard storyboard, bool movedOnly = false, IKeepsProperties? keep = null)
 	{
 		var children = storyboard.Children;
 		for (var c = 0; c < entry.Count; c++)
 		{
 			if (entry.Runs[c] is Run.Running or Run.Holding && children[c] is AnimationTimeline anim && (!movedOnly || anim.BindingMoved)
-				&& (keep is null || !Animates(keep, anim)))
+				&& (keep is null || !keep.Keeps(anim.BoundOwner, anim.BoundProperty)))
 				anim.ReleaseTarget();
 		}
-	}
-
-	/// <summary>Whether one of <paramref name="storyboard"/>'s animations drives the property <paramref name="anim"/>
-	/// drives.</summary>
-	internal static bool Animates(Storyboard storyboard, AnimationTimeline anim)
-	{
-		var children = storyboard.Children;
-		for (var i = 0; i < children.Count; i++)
-		{
-			if (children[i] is AnimationTimeline other && other.DrivesSamePropertyAs(anim))
-				return true;
-		}
-		return false;
 	}
 
 	private static bool Holds(Entry entry) => Array.IndexOf(entry.Runs, Run.Holding, 0, entry.Count) >= 0;
 
 	private static Storyboard? Held(Entry entry) => entry.Held is { } held && held.TryGetTarget(out var storyboard) ? storyboard : null;
+
+	/// <summary>Whether <paramref name="storyboard"/> is running here: begun and not yet finished or stopped.</summary>
+	internal bool IsRunning(Storyboard storyboard) => Running(storyboard) is not null;
+
+	/// <summary>As a WinUI visual state's setter takes its property over when it is applied: each animation listed here that
+	/// drives the property <paramref name="setter"/> writes, running or holding, leaves it to the setter, so it neither writes
+	/// it again nor releases it when stopped. The animations of <paramref name="except"/>, the storyboard of the state whose
+	/// setter this is, keep theirs: WinUI applies a state's setters before it begins its storyboard, so an animation of the
+	/// state wins over a setter of it.</summary>
+	internal void TakeOver(ObjectBinding setter, Storyboard? except)
+	{
+		var (owner, property) = (setter.Owner, setter.Property);
+		for (var i = 0; i < _active.Count; i++)
+		{
+			if (!ReferenceEquals(_active[i].Storyboard, except))
+				Replace(_active[i], _active[i].Storyboard!, owner, property);
+		}
+		for (var i = _holding.Count - 1; i >= 0; i--)
+		{
+			var entry = _holding[i];
+			if (Held(entry) is not { } held || ReferenceEquals(held, except) || !Replace(entry, held, owner, property) || Holds(entry))
+				continue;
+			_holding.RemoveAt(i);
+			Recycle(entry);
+		}
+	}
+
+	// Mark each animation of the entry that drives `property` of `owner` as replaced; true when there was one.
+	private static bool Replace(Entry entry, Storyboard storyboard, DependencyObject owner, IAnimationTarget property)
+	{
+		var replaced = false;
+		var children = storyboard.Children;
+		for (var c = 0; c < entry.Count; c++)
+		{
+			if (entry.Runs[c] is Run.Running or Run.Holding && children[c] is AnimationTimeline anim
+				&& ReferenceEquals(anim.BoundProperty, property) && ReferenceEquals(anim.BoundOwner, owner))
+			{
+				entry.Runs[c] = Run.Replaced;
+				replaced = true;
+			}
+		}
+		return replaced;
+	}
+
+	/// <summary>List a visual transition under way, for <see cref="Advance"/> to finish.</summary>
+	internal void AddTransition(VisualTransitionRun run) => _transitions.Add(run);
+
+	/// <summary>Drop a visual transition that has finished, or been cut short by another state change.</summary>
+	internal void RemoveTransition(VisualTransitionRun run) => _transitions.Remove(run);
 
 	/// <summary>Advance every active storyboard by <paramref name="deltaSeconds"/> and push the current values.</summary>
 	public void Advance(double deltaSeconds)
@@ -301,6 +342,19 @@ public sealed class AnimationClock
 				continue;
 			_active.RemoveAt(i);
 			Settle(entry); // HoldEnd values stay applied until Stop releases them
+		}
+
+		// A visual transition finishes once what it runs has: its state is entered then, its setters applied and its storyboard
+		// begun at its first frame, in the frame the transition's last values show. Taken off the list first, so a finish that
+		// throws is not tried again on the next tick.
+		for (var i = _transitions.Count - 1; i >= 0; i--)
+		{
+			var run = _transitions[i];
+			run.Elapsed += deltaSeconds;
+			if (!run.HasRun(this))
+				continue;
+			_transitions.RemoveAt(i);
+			run.Finish(skipToFill: false);
 		}
 
 		for (var i = _tweens.Count - 1; i >= 0; i--)

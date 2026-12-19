@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	VisualStateGroup.Transitions end to end. BinaryVibrance.Vysara.SourceGen turns this into a partial
+	BinaryVibrance.Vysara.Tests.Sample.TransitionsView at build time; VisualTransitionTests runs it. Going from Off to On
+	takes a second, eased in, bringing the lamp up and turning its brush red, and shows the label once it has run; going
+	back takes the default transition, half a second, whose own storyboard widens the lamp as it goes.
+-->
+<StackPanel xmlns="https://github.com/AtomicBlom/Vysara/ui"
+			xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			x:Class="BinaryVibrance.Vysara.Tests.Sample.TransitionsView">
+	<Border x:Name="Lamp" Width="10" Height="10" Opacity="0.2">
+		<Border.Background>
+			<SolidColorBrush Color="#000000" />
+		</Border.Background>
+	</Border>
+	<TextBlock x:Name="Label" Text="On" Visibility="Collapsed" />
+	<ContentControl x:Name="Switch">
+		<VisualStateManager.VisualStateGroups>
+			<VisualStateGroup x:Name="Power">
+				<VisualStateGroup.Transitions>
+					<VisualTransition From="Off" To="On" GeneratedDuration="0:0:1">
+						<VisualTransition.GeneratedEasingFunction>
+							<QuadraticEase EasingMode="EaseIn" />
+						</VisualTransition.GeneratedEasingFunction>
+					</VisualTransition>
+					<VisualTransition GeneratedDuration="0:0:0.5">
+						<Storyboard>
+							<DoubleAnimation Storyboard.TargetName="Lamp" Storyboard.TargetProperty="Width" From="10" To="20" Duration="0:0:0.5" />
+						</Storyboard>
+					</VisualTransition>
+				</VisualStateGroup.Transitions>
+				<VisualState x:Name="Off" />
+				<VisualState x:Name="On">
+					<VisualState.Setters>
+						<Setter Target="Lamp.Opacity" Value="1" />
+						<Setter Target="Lamp.(Border.Background).(SolidColorBrush.Color)" Value="#FF0000" />
+						<Setter Target="Label.Visibility" Value="Visible" />
+					</VisualState.Setters>
+				</VisualState>
+			</VisualStateGroup>
+		</VisualStateManager.VisualStateGroups>
+	</ContentControl>
+</StackPanel>

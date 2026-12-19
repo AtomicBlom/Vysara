@@ -210,6 +210,8 @@ public sealed class DependencyProperty<TOwner, TValue> : DependencyProperty, IAn
 
 	void IAnimationTarget<TValue>.Release(DependencyObject target) => target.ClearAnimatedValue(this);
 
+	bool IAnimationTarget<TValue>.TryReadAnimated(DependencyObject target, out TValue value) => target.TryGetAnimatedValue(this, out value);
+
 	bool IAnimationTarget<TValue>.Validates => Metadata.Validate is not null;
 
 	void IAnimationTarget<TValue>.Validate(DependencyObject target, TValue value) => Metadata.Validate?.Invoke((TOwner)target, value);
