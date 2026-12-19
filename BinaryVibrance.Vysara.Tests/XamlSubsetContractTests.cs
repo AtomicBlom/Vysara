@@ -99,6 +99,8 @@ public sealed class XamlSubsetContractTests
 		("{x:Bind} FallbackValue and TargetNullValue", """<TextBlock Text="{x:Bind ViewModel.Caption, Mode=OneWay, FallbackValue=N/A, TargetNullValue=none}" />"""),
 		("{x:Bind} a bool shown as a Visibility", """<TextBlock Visibility="{x:Bind Busy, Mode=OneWay}" />"""),
 		("{x:Bind} function of paths", """<TextBlock Text="{x:Bind local:Fmt.Percent(Volume), Mode=OneWay}" /><TextBlock Visibility="{x:Bind local:Fmt.Any(ViewModel.Child.Name), FallbackValue=Collapsed}" />"""),
+		("{x:Bind} a path from a static member, through its type's xmlns prefix", """<TextBlock Text="{x:Bind local:Palette.Title}" /><TextBlock Text="{x:Bind local:Defaults.Current.Caption, Mode=OneWay}" /><TextBlock Text="{x:Bind local:Fmt.Percent(local:Defaults.Level)}" /><Slider Value="{x:Bind local:Defaults.Level, Mode=TwoWay}" />"""),
+		("VisualState.Setters, an attached property and a <Setter.Value> among them, beside a storyboard", """<Canvas><Border x:Name="Box" Width="10" Background="Red" /></Canvas><ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A" /><VisualState x:Name="B"><VisualState.Setters><Setter Target="Box.Opacity" Value="0.5" /><Setter Target="Box.(Canvas.Left)" Value="4" /><Setter Target="Box.Background"><Setter.Value><SolidColorBrush Color="Gold" /></Setter.Value></Setter></VisualState.Setters><Storyboard><DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="Width" To="20" /></Storyboard></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>"""),
 		("{x:Bind} TwoWay IsChecked and a Slider's Value into a float", """<ToggleButton IsChecked="{x:Bind Busy, Mode=TwoWay}" /><Slider Value="{x:Bind Volume, Mode=TwoWay}" />"""),
 		("{x:Bind} OneWay and TwoWay in a DataTemplate, nested in another", """<ItemsControl ItemsSource="{x:Bind Rows}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="local:Row"><StackPanel><ToggleButton IsChecked="{x:Bind On, Mode=TwoWay}" /><TextBlock Text="{x:Bind local:Fmt.Percent(Level), Mode=OneWay}" Visibility="{x:Bind On, Mode=OneWay}" /><ItemsControl ItemsSource="{x:Bind Children}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="local:Row"><TextBlock Text="{x:Bind Title, Mode=OneWay}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>"""),
 		("{x:Bind} the item itself, x:String", """<ItemsControl ItemsSource="{x:Bind Names}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="x:String"><TextBlock Text="{x:Bind}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>"""),
@@ -176,7 +178,8 @@ public sealed class XamlSubsetContractTests
 		("an x:FieldModifier WinUI doesn't take", """<TextBlock x:Name="Named" x:FieldModifier="sealed" />""", "VYSARA017"),
 		("Name= on a visual state", """<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState Name="A" /></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>""", "VYSARA025"),
 		("Name= on a visual state group", """<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup Name="G"><VisualState x:Name="A" /></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>""", "VYSARA025"),
-		("VisualState.Setters", """<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A"><VisualState.Setters><Setter Target="X.Opacity" Value="0" /></VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>""", "VYSARA025"),
+		("a Setter and an animation of one VisualState setting one property, where WinUI does not say which wins", """<Canvas><Border x:Name="Box" /></Canvas><ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A"><VisualState.Setters><Setter Target="Box.Opacity" Value="0" /></VisualState.Setters><Storyboard><DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="Opacity" To="1" /></Storyboard></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>""", "VYSARA025"),
+		("Property on a visual state's Setter, a style's form", """<Canvas><Border x:Name="Box" /></Canvas><ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A"><VisualState.Setters><Setter Property="Opacity" Value="0" /></VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>""", "VYSARA025"),
 		("VisualState.StateTriggers", """<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A"><VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="720" /></VisualState.StateTriggers></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>""", "VYSARA025"),
 		("VisualStateGroup.Transitions", """<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualStateGroup.Transitions><VisualTransition /></VisualStateGroup.Transitions><VisualState x:Name="A" /></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>""", "VYSARA025"),
 		("timing on a Storyboard", """<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A"><Storyboard RepeatBehavior="Forever" /></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>""", "VYSARA025"),
@@ -298,6 +301,11 @@ public sealed class XamlSubsetContractTests
 			{
 				public static string Percent(float value) => value.ToString();
 				public static bool Any(string? text) => !string.IsNullOrEmpty(text);
+			}
+			public static class Defaults
+			{
+				public static Vm Current { get; } = new();
+				public static float Level { get; set; }
 			}
 			public sealed class Shape2 : BinaryVibrance.Vysara.Controls.ContentControl
 			{

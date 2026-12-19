@@ -149,10 +149,10 @@ partial class XamlSourceGenerator
 	// says why it is malformed.
 	private sealed class XBindSpec
 	{
-		public string[] Path { get; set; } = [];
+		public PathSpec Path { get; set; } = PathSpec.Empty;
 		// "prefix:Type.Method" for a function binding.
 		public string? Function { get; set; }
-		public List<string[]> Arguments { get; } = [];
+		public List<PathSpec> Arguments { get; } = [];
 		public bool OneWay { get; set; }
 		public bool TwoWay { get; set; }
 		public string? Fallback { get; set; }
@@ -161,9 +161,22 @@ partial class XamlSourceGenerator
 		public string? Error { get; set; }
 	}
 
+	// A path as an {x:Bind} writes it: members read from the binding's root (ViewModel.Name), or, where Owner is set, from
+	// a static member of the type it names through its xmlns prefix ("local:Settings", for local:Settings.Current.Name), as
+	// WinUI's x:Bind takes them.
+	private sealed record PathSpec(string? Owner, string[] Segments)
+	{
+		public static readonly PathSpec Empty = new(null, []);
+
+		public int Length => Segments.Length;
+
+		public override string ToString() => Owner is null ? string.Join(".", Segments) : $"{Owner}.{string.Join(".", Segments)}";
+	}
+
 	// Parse "x:Bind [path | prefix:Type.Method(path, …)][, Mode=OneTime|OneWay|TwoWay][, FallbackValue=X][, TargetNullValue=Y]";
 	// null when `inner` is not an x:Bind at all. A path is a dotted member chain of any depth (Property, A.B.C.D), read with
-	// every reference-typed intermediate null-conditional so a null anywhere up the chain falls back rather than throwing.
+	// every reference-typed intermediate null-conditional so a null anywhere up the chain falls back rather than throwing;
+	// one may start at a static member of a type named through its xmlns prefix (local:Settings.Current.Name).
 	// A function names a static method through its type's xmlns prefix, as WinUI's function bindings do, and takes paths;
 	// commas between its arguments are its own, not the options'.
 	private static XBindSpec? ParseXBind(string inner)
@@ -208,7 +221,7 @@ partial class XamlSourceGenerator
 				{
 					foreach (var argument in SplitTopLevel(argumentText)!)
 					{
-						if (ParsePath(argument.Trim()) is { } argumentPath)
+						if (ParseBindPath(argument.Trim()) is { } argumentPath)
 							spec.Arguments.Add(argumentPath);
 						else
 							spec.OutsideSubset = true; // a literal, a cast or a nested call: WinUI takes them, Vysara takes paths
@@ -218,10 +231,10 @@ partial class XamlSourceGenerator
 		}
 		else if (head.Length > 0)
 		{
-			if (ParsePath(head) is { } path)
+			if (ParseBindPath(head) is { } path)
 				spec.Path = path;
 			else
-				spec.Error = $"'{head}' is not a property path";
+				spec.Error = $"'{head}' is not a property path (members from the page or item, as ViewModel.Name, or from a static member through its type's xmlns prefix, as local:Settings.Current.Name)";
 		}
 
 		for (var i = firstOption; i < parts.Count; i++)
@@ -266,6 +279,21 @@ partial class XamlSourceGenerator
 	{
 		var segments = text.Split('.');
 		return segments.All(IsIdentifier) ? segments : null;
+	}
+
+	// An {x:Bind} path: a dotted member chain from the binding's root (A.B.C), or one that starts at a type named through
+	// its xmlns prefix, then a static member of it and any members after (local:Settings.Current.Name); null when it is
+	// neither.
+	private static PathSpec? ParseBindPath(string text)
+	{
+		var colon = text.IndexOf(':');
+		if (colon < 0)
+			return ParsePath(text) is { } path ? new PathSpec(null, path) : null;
+		var prefix = text.Substring(0, colon);
+		var segments = text.Substring(colon + 1).Split('.');
+		if (!IsIdentifier(prefix) || segments.Length < 2 || !segments.All(IsIdentifier))
+			return null;
+		return new PathSpec($"{prefix}:{segments[0]}", segments.Skip(1).ToArray());
 	}
 
 	// `text` split at its commas outside parentheses; null when its parentheses don't match.

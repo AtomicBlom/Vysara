@@ -228,8 +228,9 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 
 	private readonly record struct GenResult(EquatableArray<GeneratedSource> Sources, EquatableArray<DiagnosticInfo> Diagnostics);
 
-	// A property path an {x:Bind} reads from its root (the page, or a template's item): its members and the type each one
-	// reads. Empty for the root itself, a template's {x:Bind} with no path.
+	// A property path an {x:Bind} reads from its root (the page, or a template's item), or from a static member of
+	// StaticOwner, the type it names through its xmlns prefix: its members and the type each one reads. Empty for the root
+	// itself, a template's {x:Bind} with no path.
 	private sealed class BindPath(string[] segments, ITypeSymbol[] resultTypes)
 	{
 		public string[] Segments { get; } = segments;
@@ -237,6 +238,12 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public int Length => Segments.Length;
 		// The type of the value the whole path reads.
 		public ITypeSymbol Leaf => ResultTypes[ResultTypes.Length - 1];
+		// The type whose static member the path starts at, as {x:Bind local:Settings.Current.Name} names it; null for a
+		// path from the binding's root.
+		public INamedTypeSymbol? StaticOwner { get; init; }
+
+		// Where the path is read from: the static owner, fully qualified, or else `root`.
+		public string Root(string root) => StaticOwner is null ? root : Fq(StaticOwner);
 	}
 
 	// What an {x:Bind} sets: a property of the element, or an attached property through its owner's static setter. Member
