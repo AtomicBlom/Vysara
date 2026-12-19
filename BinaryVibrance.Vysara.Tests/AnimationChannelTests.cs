@@ -228,11 +228,13 @@ public sealed class AnimationChannelTests
 		]);
 
 		VisualStateManager.GoToState(control, "Red", useTransitions: true).ShouldBeTrue();
+		control.ShownColor().ShouldBe(HdrColor.FromRgb(255, 255, 255)); // its first frame, from the colour on screen
 		host.Tick(0.5, 0f, new Vector2(100f, 100f));
 		var midway = control.ShownColor(); // halfway from white to red
 		midway.ShouldBe(new HdrColor(1f, 0.5f, 0.5f, 1f));
 
 		VisualStateManager.GoToState(control, "Blue", useTransitions: true).ShouldBeTrue();
+		control.ShownColor().ShouldBe(midway); // leaving Red released nothing Blue took over
 		host.Tick(0.5, 0f, new Vector2(100f, 100f));
 		control.ShownColor().ShouldBe(Lerps.Color(midway, Blue, 0.5f)); // from the midway colour, with no jump
 	}

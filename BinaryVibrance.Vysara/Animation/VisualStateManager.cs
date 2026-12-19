@@ -6,10 +6,10 @@ namespace BinaryVibrance.Vysara.Animation;
 /// Drives a control between named visual states. The <see cref="VisualStateGroupsProperty"/>
 /// attached property carries the groups on a control's template root; <see cref="GoToState"/> starts the target state's
 /// storyboard, then stops the current state's. When the control is attached to a host its
-/// <see cref="AnimationClock"/> animates the transition; when detached (or <c>useTransitions</c> is
-/// false) the target state's end values are applied synchronously so headless tests still observe the result. As in
-/// WinUI, leaving a state releases what it set, whether its storyboard is still running or has finished, except a
-/// property the state entered animates too.
+/// <see cref="AnimationClock"/> animates the transition, from a first frame shown at once as in WinUI; when detached (or
+/// <c>useTransitions</c> is false) the target state's end values are applied synchronously so headless tests still observe
+/// the result. As in WinUI, leaving a state releases what it set, whether its storyboard is still running or has finished,
+/// except a property the state entered animates too.
 /// </summary>
 public static class VisualStateManager
 {
@@ -40,9 +40,11 @@ public static class VisualStateManager
 	/// itself when it has no template). Leaving a state releases every property its storyboard holds, whether that is
 	/// still running or has finished and holds its end values, except one the state entered has taken over. The state
 	/// entered begins first, so an animation of it with no From starts from the value the state left shows, and a
-	/// storyboard that can't begin throws with the group still in, and still showing, the state it was in. As in WinUI,
-	/// going to the state a group is already in does nothing and returns true: a storyboard still running carries on rather
-	/// than starting again, so code may set every group's state whenever anything changes.
+	/// storyboard that can't begin throws with the group still in, and still showing, the state it was in. As WinUI's does,
+	/// a transition shows the state entered as it is at time zero before this returns, so a property it sets at once, by a
+	/// setter or a key at time zero, reads and draws its new value with no tick between. As in WinUI, going to the state a
+	/// group is already in does nothing and returns true: a storyboard still running carries on rather than starting again,
+	/// so code may set every group's state whenever anything changes.
 	/// </summary>
 	public static bool GoToState(Control control, string stateName, bool useTransitions)
 	{
@@ -77,14 +79,16 @@ public static class VisualStateManager
 			// Begin the state entered, then release the state left, with a transition or without, as WPF's "start new, then
 			// stop old" does: an animation with no From starts at the value the state being left shows, so a transition hands
 			// over smoothly, and one that can't begin throws while the state being left still shows. On the same clock the
-			// state entered takes over each property both animate; elsewhere leaving the state keeps those for it. Without a
-			// transition the state entered shows its end values at once and holds them.
+			// state entered takes over each property both animate; elsewhere leaving the state keeps those for it. With a
+			// transition the state entered shows its first frame at once, as WinUI's VisualStateManager applies it in GoToState:
+			// what it sets at time zero, a setter's value among them, shows before the clock next ticks, as what the state left
+			// releases does. Without a transition it shows its end values at once and holds them.
 			if (next is not null)
 			{
 				if (clock is null)
 					SnapToEnd(next);
 				else if (useTransitions)
-					clock.Begin(next);
+					clock.BeginShowingFirstFrame(next);
 				else
 					clock.SkipToFill(next);
 			}
