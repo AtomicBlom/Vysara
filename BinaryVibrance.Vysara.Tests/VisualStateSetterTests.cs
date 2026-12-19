@@ -10,8 +10,9 @@ namespace BinaryVibrance.Vysara.Tests;
 /// written <c>Name.(Grid.Column)</c>, values converted as an object keyframe's are, <c>{StaticResource}</c> and
 /// <c>&lt;Setter.Value&gt;</c> included. A setter holds its value while its state is current, over a local value as an
 /// animation does, and releases it when the state is left, with transitions or without and with no clock, exactly as a
-/// zero-time <c>DiscreteObjectKeyFrame</c> does, which is what the generator makes it. A property a setter and an animation
-/// of one state both set, or two setters, is reported, since WinUI does not say which wins.
+/// zero-time <c>DiscreteObjectKeyFrame</c> does, which is what the generator makes it. WinUI applies a state's setters and
+/// then begins its storyboard, so where an animation of the state sets a property a setter does too, the animation wins; it
+/// does here, coming after the setters in the storyboard. Two setters of one state setting one property are reported.
 /// </summary>
 public sealed class VisualStateSetterTests
 {
@@ -92,6 +93,47 @@ public sealed class VisualStateSetterTests
 		host.Tick(0, 0f, Surface);
 		view.Panel.Visibility.ShouldBe(Visibility.Visible);
 		view.Caption.Opacity.ShouldBe(1f);
+	}
+
+	// Dim's setter makes the board 0.2 and its storyboard animates it from 0.4 to 0.8: as in WinUI, where the setters apply
+	// and then the storyboard begins, the animation shows throughout, and holds its end once done.
+	[Test]
+	public void An_animation_of_a_property_a_setter_of_its_state_sets_wins()
+	{
+		var (view, host) = Hosted();
+
+		VisualStateManager.GoToState(view.Switch, "Dim", useTransitions: true).ShouldBeTrue();
+		host.Tick(0, 0f, Surface);
+		view.Board.Opacity.ShouldBe(0.4f, 1e-6f);
+		host.Tick(0.25, 0f, Surface);
+		view.Board.Opacity.ShouldBe(0.6f, 1e-6f);
+		host.Tick(0.5, 0f, Surface);
+		view.Board.Opacity.ShouldBe(0.8f, 1e-6f);
+		host.Tick(1, 0f, Surface);
+		view.Board.Opacity.ShouldBe(0.8f, 1e-6f);
+
+		VisualStateManager.GoToState(view.Switch, "Bright", useTransitions: true).ShouldBeTrue();
+		host.Tick(0, 0f, Surface);
+		view.Board.Opacity.ShouldBe(1f);
+	}
+
+	[Test]
+	public void Without_transitions_or_a_clock_the_animation_of_a_property_a_setter_sets_shows_its_end()
+	{
+		var (view, host) = Hosted();
+		VisualStateManager.GoToState(view.Switch, "Dim", useTransitions: false).ShouldBeTrue();
+		host.Tick(0, 0f, Surface);
+		view.Board.Opacity.ShouldBe(0.8f, 1e-6f);
+		VisualStateManager.GoToState(view.Switch, "Bright", useTransitions: false).ShouldBeTrue();
+		host.Tick(0, 0f, Surface);
+		view.Board.Opacity.ShouldBe(1f);
+
+		var detached = new Sample.StateSettersView();
+		detached.InitializeComponent(); // never attached: no clock
+		VisualStateManager.GoToState(detached.Switch, "Dim", useTransitions: true).ShouldBeTrue();
+		detached.Board.Opacity.ShouldBe(0.8f, 1e-6f);
+		VisualStateManager.GoToState(detached.Switch, "Bright", useTransitions: true).ShouldBeTrue();
+		detached.Board.Opacity.ShouldBe(1f);
 	}
 
 	// --- Generator ---
@@ -229,19 +271,20 @@ public sealed class VisualStateSetterTests
 		XamlGeneratorHarness.Run(View(Setters(setters)), CodeBehind).DiagnosticIds().ShouldBe([id]);
 
 	[Test]
-	public void A_property_a_setter_and_an_animation_of_one_state_both_set_is_reported_at_the_setter()
+	public void A_setter_and_an_animation_of_one_property_compile_with_the_animation_after_the_setter()
 	{
 		var xaml = View(Setters("""<Setter Target="Box.Opacity" Value="0" />""") + """
 			<Storyboard>
 			  <DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="(UIElement.Opacity)" To="1" Duration="0:0:1" />
 			</Storyboard>
 			""");
-		var diagnostic = XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldHaveSingleItem();
+		var result = XamlGeneratorHarness.Run(xaml, CodeBehind);
+		var code = result.AllGeneratedText();
 
-		diagnostic.Id.ShouldBe("VYSARA025");
-		diagnostic.GetMessage().ShouldContain("Setting Box.Opacity with a Setter and an animation of one VisualState");
-		var line = diagnostic.Location.GetLineSpan().StartLinePosition.Line;
-		xaml.Split('\n')[line].ShouldContain("<Setter Target=\"Box.Opacity\"");
+		result.DiagnosticIds().ShouldBeEmpty();
+		code.IndexOf("new global::BinaryVibrance.Vysara.Animation.ObjectAnimationUsingKeyFrames()", StringComparison.Ordinal)
+			.ShouldBeLessThan(code.IndexOf("new global::BinaryVibrance.Vysara.Animation.DoubleAnimation()", StringComparison.Ordinal));
+		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
 	}
 
 	[Test]

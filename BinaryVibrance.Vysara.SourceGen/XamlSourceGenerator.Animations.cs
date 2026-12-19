@@ -19,26 +19,23 @@ partial class XamlSourceGenerator
 		public override string ToString() => Owner is null ? Property : Prefix is null ? $"({Owner}.{Property})" : $"({Prefix}:{Owner}.{Property})";
 	}
 
-	// Build a visual state's Storyboard local and return its variable name: the animations of `sbEl`, the <Storyboard> the
-	// state holds, after what the <Setter>s of `settersEl`, its <VisualState.Setters>, set. Either may be absent. `ownerVar`
-	// is the element whose visual states hold it, where a {StaticResource} among its values is looked up from. A property
-	// both a setter and an animation of the state set, or two setters, is reported: WinUI does not say which wins.
+	// Build a visual state's Storyboard local and return its variable name: the <Setter>s of `settersEl`, its
+	// <VisualState.Setters>, then the animations of `sbEl`, the <Storyboard> the state holds. Either may be absent. `ownerVar`
+	// is the element whose visual states hold it, where a {StaticResource} among its values is looked up from. WinUI applies
+	// a state's setters and then begins its storyboard, so an animation of a property a setter sets takes it over; coming
+	// after the setters, it does here too. A property two setters of one state set is reported.
 	private static string EmitStoryboard(Gen gen, Scope scope, string ownerVar, XElement? sbEl, XElement? settersEl = null)
 	{
 		var sbVar = NewName(gen, "__sb");
 		scope.Emit($"var {sbVar} = new global::BinaryVibrance.Vysara.Animation.Storyboard();");
 
-		var set = new Dictionary<string, XAttribute>();
 		if (settersEl is not null)
 		{
+			var set = new HashSet<string>();
 			foreach (var setterEl in ObjectChildren(settersEl))
 			{
-				if (EmitStateSetter(gen, scope, ownerVar, sbVar, setterEl) is not ({ } driven, { } target))
-					continue;
-				if (set.ContainsKey(driven))
+				if (EmitStateSetter(gen, scope, ownerVar, sbVar, setterEl) is ({ } driven, { } target) && !set.Add(driven))
 					gen.Report(OutsideSubset, target, $"Setting {target.Value.Trim()} with two Setters of one VisualState", " (set it once)");
-				else
-					set.Add(driven, target);
 			}
 			if (TextContent(settersEl) is not null)
 				gen.Report(BadPropertyElement, settersEl, "VisualState.Setters (it holds Setters, not text)");
@@ -55,21 +52,13 @@ partial class XamlSourceGenerator
 		}
 		foreach (var animEl in sbEl.Elements())
 		{
-			if (IsIgnorable(animEl, animEl.Name.Namespace))
-				continue;
-			if (EmitAnimation(gen, scope, ownerVar, sbVar, animEl) is { } driven && set.TryGetValue(driven, out var target))
-			{
-				gen.Report(OutsideSubset, target, $"Setting {target.Value.Trim()} with a Setter and an animation of one VisualState",
-					" (set it in one place: WinUI does not say which wins)");
-				set.Remove(driven);
-			}
+			if (!IsIgnorable(animEl, animEl.Name.Namespace))
+				EmitAnimation(gen, scope, ownerVar, sbVar, animEl);
 		}
 		return sbVar;
 	}
 
-	// One animation of a storyboard. Returns the property it drives, as DrivenKey writes it, where its target and path
-	// resolved; null otherwise.
-	private static string? EmitAnimation(Gen gen, Scope scope, string ownerVar, string sbVar, XElement animEl)
+	private static void EmitAnimation(Gen gen, Scope scope, string ownerVar, string sbVar, XElement animEl)
 	{
 		var name = animEl.Name.LocalName;
 		AnimationKind kind;
@@ -79,7 +68,7 @@ partial class XamlSourceGenerator
 			case "ColorAnimation": kind = AnimationKind.Color; break;
 			case "DoubleAnimationUsingKeyFrames": kind = AnimationKind.DoubleKeyFrames; break;
 			case "ObjectAnimationUsingKeyFrames": kind = AnimationKind.ObjectKeyFrames; break;
-			default: gen.Report(BadPropertyElement, animEl, name); return null;
+			default: gen.Report(BadPropertyElement, animEl, name); return;
 		}
 		var hasKeyFrames = kind is AnimationKind.DoubleKeyFrames or AnimationKind.ObjectKeyFrames;
 
@@ -106,7 +95,6 @@ partial class XamlSourceGenerator
 
 		// The target first: an object animation's values convert for the type of the property it sets.
 		INamedTypeSymbol? targetType = null;
-		string? targetExpr = null;
 		var targetResolved = targetName is null;
 		if (targetName is not null)
 		{
@@ -114,7 +102,6 @@ partial class XamlSourceGenerator
 			if (scope.NamedElements.TryGetValue(tn, out var named))
 			{
 				targetType = named.Type;
-				targetExpr = named.Expr;
 				targetResolved = true;
 				scope.Emit($"{animVar}.Target = {named.Expr};");
 			}
@@ -123,12 +110,8 @@ partial class XamlSourceGenerator
 		}
 		ITypeSymbol? valueType = null;
 		IFieldSymbol? propertyField = null;
-		string? driven = null;
 		if (targetProp is not null && targetResolved && TryResolveTargetPath(gen, targetProp, targetType, kind, name, out var path, out valueType, out propertyField))
-		{
 			scope.Emit($"{animVar}.TargetProperty = {path};");
-			driven = targetExpr is null ? null : DrivenKey(targetExpr, path);
-		}
 		else if (targetProp is null && kind == AnimationKind.ObjectKeyFrames)
 			gen.Report(BadPropertyElement, animEl, $"{name} (needs a Storyboard.TargetProperty, whose type its values convert for)");
 
@@ -160,11 +143,9 @@ partial class XamlSourceGenerator
 			scope.Emit($"{animVar}.Duration = global::System.TimeSpan.FromSeconds({Fmt(lastKeyTime)});");
 
 		scope.Emit($"{sbVar}.Children.Add({animVar});");
-		return driven;
 	}
 
-	// The property an animation or a setter drives, the object and the path it takes, so two that drive the same one compare
-	// equal.
+	// The property a setter drives, the object and the path it takes, so two setters that drive the same one compare equal.
 	private static string DrivenKey(string targetExpr, string pathExpr) => $"{targetExpr}|{pathExpr}";
 
 	// One <Setter Target="Name.Property" Value="…" /> of a visual state, as WinUI writes it: the named element's property,
