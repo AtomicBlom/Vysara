@@ -183,6 +183,38 @@ public sealed class TemplateBindingTests
 		((ContentPresenter)toggleParts[2]).Foreground.ShouldBeSameAs(toggle.Foreground);
 	}
 
+	/// <summary>As WinUI's, a disabled button shows a page's ButtonBackgroundDisabled, ButtonBorderBrushDisabled and
+	/// ButtonForegroundDisabled where it gives them, and the built-in disabled look where it doesn't.</summary>
+	[Test]
+	public void A_page_s_disabled_brushes_show_on_a_disabled_button()
+	{
+		var clear = new SolidColorBrush(HdrColor.FromRgb(0, 0, 0, 0));
+		var edge = new SolidColorBrush(HdrColor.FromRgb(90, 90, 100));
+		var soft = new SolidColorBrush(HdrColor.FromRgb(168, 178, 188));
+		var themed = new Button { Content = "Apply", IsEnabled = false };
+		var plain = new Button { Content = "Apply", IsEnabled = false };
+		var page = new StackPanel { Resources = new ResourceDictionary() };
+		page.Resources.Add("ButtonBackgroundDisabled", clear);
+		page.Resources.Add("ButtonBorderBrushDisabled", edge);
+		page.Resources.Add("ButtonForegroundDisabled", soft);
+		page.Children.Add(themed);
+		var stack = new StackPanel();
+		stack.Children.Add(page);
+		stack.Children.Add(plain);
+		var host = Hosted(stack);
+		host.Tick(0.016, 0f, new Vector2(300f, 200f));
+
+		var chrome = (Border)themed.GetTemplateRoot()!;
+		chrome.Background.ShouldBeSameAs(clear);
+		chrome.BorderBrush.ShouldBeSameAs(edge);
+		((ContentPresenter)chrome.Child!).Foreground.ShouldBeSameAs(soft);
+
+		var built = (Border)plain.GetTemplateRoot()!;
+		built.Background.ShouldBeSameAs(TemplateStates.DisabledBackground);
+		built.BorderBrush.ShouldBeSameAs(TemplateStates.DisabledBorder);
+		((ContentPresenter)built.Child!).Foreground.ShouldBeSameAs(TemplateStates.DisabledForeground);
+	}
+
 	[Test]
 	public void A_visual_state_shows_the_template_s_brush_and_hands_the_control_s_back_without_changing_it()
 	{
