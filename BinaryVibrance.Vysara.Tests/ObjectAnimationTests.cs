@@ -275,6 +275,34 @@ public sealed class ObjectAnimationTests
 	}
 
 	[Test]
+	public void A_state_entered_shows_its_first_frame_before_the_clock_ticks()
+	{
+		var (host, control, panel) = Hosted();
+
+		// As WinUI's VisualStateManager does, GoToState shows the state entered as it is at time zero: code reading a property
+		// straight after it, and a frame drawn before the clock next ticks, see the state entered rather than the base value.
+		VisualStateManager.GoToState(control, "Marked", useTransitions: true).ShouldBeTrue();
+		panel.Background.ShouldBeSameAs(Marker);
+		Grid.GetRow(panel).ShouldBe(2);
+
+		// Only time zero: the fade starts where the opacity is, and the key that collapses the panel waits for its time.
+		VisualStateManager.GoToState(control, "Hidden", useTransitions: true).ShouldBeTrue();
+		panel.Background.ShouldNotBeSameAs(Marker);
+		Grid.GetRow(panel).ShouldBe(0);
+		panel.Opacity.ShouldBe(1f);
+		panel.Visibility.ShouldBe(Visibility.Visible);
+		host.Tick(0.5, 0f, Surface);
+		panel.Visibility.ShouldBe(Visibility.Collapsed);
+
+		// Shown takes over the properties Hidden holds: the panel is visible at once, and fades in from where Hidden left it.
+		VisualStateManager.GoToState(control, "Shown", useTransitions: true).ShouldBeTrue();
+		panel.Visibility.ShouldBe(Visibility.Visible);
+		panel.Opacity.ShouldBe(0f);
+		host.Tick(0.125, 0f, Surface);
+		panel.Opacity.ShouldBe(0.5f, 1e-6f);
+	}
+
+	[Test]
 	public void With_transitions_off_a_state_snaps_to_its_last_key_and_leaving_it_releases()
 	{
 		var (_, control, panel) = Hosted();
