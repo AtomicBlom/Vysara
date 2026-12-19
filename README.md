@@ -54,7 +54,7 @@ xcrun simctl install booted BinaryVibrance.Vysara.Gallery.iOS/bin/Release/net11.
 xcrun simctl launch booted com.atomicblom.vysara.gallery --page controls
 ```
 
-The iOS workflow (`.github/workflows/ios.yml`) opens every page in an iPad simulator and an iPhone simulator and keeps a picture
+The iOS workflow (`.github/workflows/ios.yml`), run on a release-candidate tag (`rc/…`) or by hand, opens every page in an iPad simulator and an iPhone simulator and keeps a picture
 of each. It also builds an unsigned `.ipa` for a device, which whoever installs it signs with their own Apple account
 (Sideloadly, AltStore). The phone's layout is also a golden on Windows (`shell-phone`), drawn as the iOS host lays it out.
 
