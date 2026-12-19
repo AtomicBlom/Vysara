@@ -71,6 +71,21 @@ public sealed class AnimationClock
 		Remove(_holding, storyboard, release: true, keep);
 	}
 
+	/// <summary>As <see cref="Begin"/>, showing the storyboard's values at time zero at once rather than at the next
+	/// <see cref="Advance"/>, as WinUI's VisualStateManager starts a state's storyboard: a key at time zero shows, which is
+	/// what a state's setter is, an animation shows its From or, with none, the value it starts from, and one whose
+	/// <see cref="Timeline.BeginTime"/> is still to come writes nothing. A visual state entered with a transition runs this
+	/// way, so nothing reads or draws it half entered before the clock next ticks. A storyboard that ends at time zero holds
+	/// its values from here, as one <see cref="Advance"/> finishes does.</summary>
+	internal void BeginShowingFirstFrame(Storyboard storyboard)
+	{
+		var entry = Start(storyboard);
+		if (Step(entry))
+			_active.Add(entry);
+		else
+			Settle(entry);
+	}
+
 	/// <summary>Begin <paramref name="storyboard"/> at its end, much as WinUI's <c>Storyboard.SkipToFill</c> does: each
 	/// animation shows the value at the end of its duration at once, and holds it until <see cref="Stop"/>. A visual state
 	/// entered without a transition runs this way, so leaving it releases what it set.</summary>
@@ -282,37 +297,7 @@ public sealed class AnimationClock
 		{
 			var entry = _active[i];
 			entry.Elapsed += deltaSeconds;
-
-			var children = entry.Storyboard!.Children;
-			var running = false;
-			for (var c = 0; c < entry.Count; c++)
-			{
-				if (entry.Runs[c] != Run.Running || children[c] is not AnimationTimeline anim)
-					continue;
-
-				var (progress, active, completed) = Normalize(anim, entry.Elapsed);
-				if (!active)
-				{
-					running = true; // hasn't begun yet (BeginTime in the future)
-				}
-				else if (!completed)
-				{
-					anim.ApplyAt(progress);
-					running = true;
-				}
-				else if (anim.FillBehavior == FillBehavior.Stop)
-				{
-					anim.ReleaseTarget();
-					entry.Runs[c] = Run.Released;
-				}
-				else
-				{
-					anim.ApplyAt(progress); // hold the final value
-					entry.Runs[c] = Run.Holding;
-				}
-			}
-
-			if (running)
+			if (Step(entry))
 				continue;
 			_active.RemoveAt(i);
 			Settle(entry); // HoldEnd values stay applied until Stop releases them
@@ -333,6 +318,42 @@ public sealed class AnimationClock
 			tween.Complete();
 			tween.Recycle();
 		}
+	}
+
+	// Push each animation of the entry's storyboard still running to its value at the entry's elapsed time: one that has
+	// finished holds its last value (FillBehavior.HoldEnd) or lets its target go (Stop), and one yet to begin writes nothing.
+	// True while any has yet to finish.
+	private static bool Step(Entry entry)
+	{
+		var children = entry.Storyboard!.Children;
+		var running = false;
+		for (var c = 0; c < entry.Count; c++)
+		{
+			if (entry.Runs[c] != Run.Running || children[c] is not AnimationTimeline anim)
+				continue;
+
+			var (progress, active, completed) = Normalize(anim, entry.Elapsed);
+			if (!active)
+			{
+				running = true; // hasn't begun yet (BeginTime in the future)
+			}
+			else if (!completed)
+			{
+				anim.ApplyAt(progress);
+				running = true;
+			}
+			else if (anim.FillBehavior == FillBehavior.Stop)
+			{
+				anim.ReleaseTarget();
+				entry.Runs[c] = Run.Released;
+			}
+			else
+			{
+				anim.ApplyAt(progress); // hold the final value
+				entry.Runs[c] = Run.Holding;
+			}
+		}
+		return running;
 	}
 
 	/// <summary>
