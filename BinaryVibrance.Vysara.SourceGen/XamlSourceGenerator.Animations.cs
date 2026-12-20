@@ -19,30 +19,14 @@ partial class XamlSourceGenerator
 		public override string ToString() => Owner is null ? Property : Prefix is null ? $"({Owner}.{Property})" : $"({Prefix}:{Owner}.{Property})";
 	}
 
-	// Build a visual state's Storyboard local and return its variable name: the <Setter>s of `settersEl`, its
-	// <VisualState.Setters>, then the animations of `sbEl`, the <Storyboard> the state holds. Either may be absent. `ownerVar`
-	// is the element whose visual states hold it, where a {StaticResource} among its values is looked up from. WinUI applies
-	// a state's setters and then begins its storyboard, so an animation of a property a setter sets takes it over; coming
-	// after the setters, it does here too. A property two setters of one state set is reported.
-	private static string EmitStoryboard(Gen gen, Scope scope, string ownerVar, XElement? sbEl, XElement? settersEl = null)
+	// Build a Storyboard local from `sbEl`, the <Storyboard> a visual state or a visual transition holds, and return its
+	// variable name. `ownerVar` is the element whose visual states hold it, where a {StaticResource} among its values is
+	// looked up from.
+	private static string EmitStoryboard(Gen gen, Scope scope, string ownerVar, XElement sbEl)
 	{
 		var sbVar = NewName(gen, "__sb");
 		scope.Emit($"var {sbVar} = new global::BinaryVibrance.Vysara.Animation.Storyboard();");
 
-		if (settersEl is not null)
-		{
-			var set = new HashSet<string>();
-			foreach (var setterEl in ObjectChildren(settersEl))
-			{
-				if (EmitStateSetter(gen, scope, ownerVar, sbVar, setterEl) is ({ } driven, { } target) && !set.Add(driven))
-					gen.Report(OutsideSubset, target, $"Setting {target.Value.Trim()} with two Setters of one VisualState", " (set it once)");
-			}
-			if (TextContent(settersEl) is not null)
-				gen.Report(BadPropertyElement, settersEl, "VisualState.Setters (it holds Setters, not text)");
-		}
-
-		if (sbEl is null)
-			return sbVar;
 		// The storyboard itself takes nothing: timing and targets are set on each animation it holds.
 		foreach (var attr in sbEl.Attributes())
 		{
@@ -122,7 +106,7 @@ partial class XamlSourceGenerator
 		{
 			var local = child.Name.LocalName;
 			if (!hasKeyFrames && local == name + ".EasingFunction")
-				EmitEasingFunction(gen, scope, animVar, child);
+				EmitEasingFunction(gen, scope, $"{animVar}.EasingFunction", child);
 			else if (hasKeyFrames && (local == name + ".KeyFrames" || local.IndexOf('.') < 0))
 			{
 				foreach (var keyEl in local.IndexOf('.') < 0 ? [child] : child.Elements())
@@ -145,17 +129,30 @@ partial class XamlSourceGenerator
 		scope.Emit($"{sbVar}.Children.Add({animVar});");
 	}
 
+	// The <Setter>s of a state's <VisualState.Setters>, added to the state's Setters (`stateVar`). VisualStateManager applies
+	// them as the state is entered, before it begins the state's storyboard, as WinUI's does. A property two setters of one
+	// state set is reported.
+	private static void EmitStateSetters(Gen gen, Scope scope, string ownerVar, string stateVar, XElement settersEl)
+	{
+		var set = new HashSet<string>();
+		foreach (var setterEl in ObjectChildren(settersEl))
+		{
+			if (EmitStateSetter(gen, scope, ownerVar, stateVar, setterEl) is ({ } driven, { } target) && !set.Add(driven))
+				gen.Report(OutsideSubset, target, $"Setting {target.Value.Trim()} with two Setters of one VisualState", " (set it once)");
+		}
+		if (TextContent(settersEl) is not null)
+			gen.Report(BadPropertyElement, settersEl, "VisualState.Setters (it holds Setters, not text)");
+	}
+
 	// The property a setter drives, the object and the path it takes, so two setters that drive the same one compare equal.
 	private static string DrivenKey(string targetExpr, string pathExpr) => $"{targetExpr}|{pathExpr}";
 
 	// One <Setter Target="Name.Property" Value="…" /> of a visual state, as WinUI writes it: the named element's property,
 	// an attached one as Name.(Grid.Column), or a path stepping into the objects properties hold, as an animation's does. It
-	// holds its value while its state is current and releases it when the state is left, which is what an
-	// ObjectAnimationUsingKeyFrames with one DiscreteObjectKeyFrame at 0 does, so that is what it is added to the state's
-	// storyboard as, its value converted as that key's is: text for the property's type, {StaticResource} (looked up from
-	// `ownerVar`), {x:Null}, {x:Static}, or text or one object in <Setter.Value>. Returns the property it drives (DrivenKey)
-	// and its Target, or nulls where it is reported.
-	private static (string? Driven, XAttribute? Target) EmitStateSetter(Gen gen, Scope scope, string ownerVar, string sbVar, XElement setterEl)
+	// is added to the state's Setters (`stateVar`) as a VisualStateSetter, its value converted as an object keyframe's is:
+	// text for the property's type, {StaticResource} (looked up from `ownerVar`), {x:Null}, {x:Static}, or text or one object
+	// in <Setter.Value>. Returns the property it drives (DrivenKey) and its Target, or nulls where it is reported.
+	private static (string? Driven, XAttribute? Target) EmitStateSetter(Gen gen, Scope scope, string ownerVar, string stateVar, XElement setterEl)
 	{
 		if (setterEl.Name.LocalName != "Setter")
 		{
@@ -224,16 +221,12 @@ partial class XamlSourceGenerator
 		if (ObjectKeyFrameValue(gen, scope, ownerVar, valueAttr, valueEl, valueType!, target, propertyField) is not { } value)
 			return (null, null);
 
-		var animVar = NewName(gen, "__anim");
-		var keyVar = NewName(gen, "__key");
-		scope.Emit($"var {animVar} = new global::BinaryVibrance.Vysara.Animation.ObjectAnimationUsingKeyFrames();");
-		scope.Emit($"{animVar}.Target = {named.Expr};");
-		scope.Emit($"{animVar}.TargetProperty = {path};");
-		scope.Emit($"var {keyVar} = new global::BinaryVibrance.Vysara.Animation.DiscreteObjectKeyFrame();");
-		scope.Emit($"{keyVar}.Value = {value};");
-		scope.Emit($"{animVar}.KeyFrames.Add({keyVar});");
-		scope.Emit($"{animVar}.Duration = global::System.TimeSpan.Zero;");
-		scope.Emit($"{sbVar}.Children.Add({animVar});");
+		var setterVar = NewName(gen, "__setter");
+		scope.Emit($"var {setterVar} = new global::BinaryVibrance.Vysara.Animation.VisualStateSetter();");
+		scope.Emit($"{setterVar}.Target = {named.Expr};");
+		scope.Emit($"{setterVar}.TargetProperty = {path};");
+		scope.Emit($"{setterVar}.Value = {value};");
+		scope.Emit($"{stateVar}.Setters.Add({setterVar});");
 		return (DrivenKey(named.Expr, path), targetAttr);
 	}
 
@@ -266,7 +259,7 @@ partial class XamlSourceGenerator
 		foreach (var child in keyEl.Elements())
 		{
 			if (name == "EasingDoubleKeyFrame" && child.Name.LocalName == "EasingDoubleKeyFrame.EasingFunction")
-				EmitEasingFunction(gen, scope, keyVar, child);
+				EmitEasingFunction(gen, scope, $"{keyVar}.EasingFunction", child);
 			else
 				gen.Report(BadPropertyElement, child, child.Name.LocalName);
 		}
@@ -358,8 +351,9 @@ partial class XamlSourceGenerator
 	}
 
 	// <Owner.EasingFunction> holding one easing element (CubicEase, QuadraticEase, BackEase, …), its attributes set as
-	// properties through the shared converter table (EasingMode, Amplitude).
-	private static void EmitEasingFunction(Gen gen, Scope scope, string ownerVar, XElement propEl)
+	// properties through the shared converter table (EasingMode, Amplitude), and assigned to `member`: an animation's or a
+	// keyframe's EasingFunction, or a visual transition's GeneratedEasingFunction.
+	private static void EmitEasingFunction(Gen gen, Scope scope, string member, XElement propEl)
 	{
 		var easings = ObjectChildren(propEl);
 		if (easings.Count != 1)
@@ -388,7 +382,7 @@ partial class XamlSourceGenerator
 			else if (ConvertOrReport(gen, attr, prop.Type, attr.Value, prop.Name) is { } code)
 				assignments.Add($"{prop.Name} = {code}");
 		}
-		scope.Emit($"{ownerVar}.EasingFunction = new {Fq(type)} {{ {string.Join(", ", assignments)} }};");
+		scope.Emit($"{member} = new {Fq(type)} {{ {string.Join(", ", assignments)} }};");
 	}
 
 	// Resolve a Storyboard.TargetProperty path against the target's type into a PropertyPath expression, checking each

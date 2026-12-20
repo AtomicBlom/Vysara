@@ -33,8 +33,9 @@ public abstract class AnimationTimeline : Timeline
 	/// and records where the run would start, but keeps what that replaced until the begin goes ahead
 	/// (<see cref="CaptureStart"/>) or is given up (<see cref="AbandonStart"/>), which puts it back. With
 	/// <paramref name="released"/>, the clock releases this animation's previous run before the new one starts, so a start
-	/// read from the target is the value beneath that run's.</summary>
-	internal abstract void CheckStart(bool released);
+	/// read from the target is the value beneath that run's. A start <paramref name="startsGiven"/> gives is the value it
+	/// gives, which is checked where it is known now and not where it isn't.</summary>
+	internal abstract void CheckStart(bool released, IGivesStarts? startsGiven);
 
 	/// <summary>Give up a begin this animation was checked for (<see cref="CheckStart"/>, passed or failed), because the
 	/// storyboard can't begin: put back the binding and start it had before, so a run still going carries on as it was and
@@ -166,7 +167,7 @@ public abstract class AnimationTimeline<T> : AnimationTimeline
 	private Bound _beforeCheck;
 	private bool _checking;
 
-	internal override void CheckStart(bool released)
+	internal override void CheckStart(bool released, IGivesStarts? startsGiven)
 	{
 		if (!_checking)
 		{

@@ -48,7 +48,7 @@ public sealed class ObjectAnimationUsingKeyFrames : AnimationTimeline
 	}
 
 	// Its keys are checked, not where it starts: before the first key the property holds whatever it showed as the run began.
-	internal override void CheckStart(bool released)
+	internal override void CheckStart(bool released, IGivesStarts? startsGiven)
 	{
 		if (!_checking)
 		{

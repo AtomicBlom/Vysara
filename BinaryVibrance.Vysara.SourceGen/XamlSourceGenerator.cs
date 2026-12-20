@@ -113,6 +113,10 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		"x:Bind function '{0}' does not resolve: {1}", "Vysara", DiagnosticSeverity.Error, true);
 	private static readonly DiagnosticDescriptor BadXBind = new("VYSARA030", "Malformed x:Bind",
 		"'{0}' is not an {{x:Bind}} Vysara builds: {1}", "Vysara", DiagnosticSeverity.Error, true);
+	// WinUI takes a VisualTransition's From or To that names no state of its group as no constraint, so a misspelt name
+	// quietly makes the transition run for changes it was not written for; Vysara reports it instead.
+	private static readonly DiagnosticDescriptor UnknownVisualState = new("VYSARA031", "Unknown visual state",
+		"VisualTransition {0}=\"{1}\" names no VisualState of the group '{2}'", "Vysara", DiagnosticSeverity.Error, true);
 
 	// The x: directives Vysara reads, and where: x:Name on any element (and on a visual state or group), x:FieldModifier
 	// beside it, x:Key on a resource, x:Class on the root and x:DataType on a DataTemplate. x:Uid is ignored with a

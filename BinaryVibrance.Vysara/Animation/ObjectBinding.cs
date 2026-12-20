@@ -8,8 +8,28 @@ namespace BinaryVibrance.Vysara.Animation;
 /// </summary>
 internal abstract class ObjectBinding
 {
-	/// <summary>The property bound to, for diagnostics.</summary>
+	/// <summary>The property bound to.</summary>
 	public abstract IAnimationTarget Property { get; }
+
+	/// <summary>The object whose <see cref="Property"/> is bound to.</summary>
+	public abstract DependencyObject Owner { get; }
+
+	/// <summary>Whether this binding writes the same property of the same object as <paramref name="owner"/>'s
+	/// <paramref name="property"/>.</summary>
+	public bool Drives(DependencyObject? owner, IAnimationTarget? property) =>
+		ReferenceEquals(Owner, owner) && ReferenceEquals(Property, property);
+
+	/// <summary>Record the property's animated value as it is now, or that it holds none, for <see cref="RestoreAnimated"/>:
+	/// a visual state's setter does before it writes, so a state that can't be entered puts back what was there.</summary>
+	public abstract void SaveAnimated();
+
+	/// <summary>Put back the animated value <see cref="SaveAnimated"/> recorded, or drop the one written since where there
+	/// was none.</summary>
+	public abstract void RestoreAnimated();
+
+	/// <summary>Forget what <see cref="SaveAnimated"/> recorded, once the state has been entered and nothing is to be put
+	/// back.</summary>
+	public abstract void DiscardSaved();
 
 	/// <summary>Whether the property can hold <paramref name="value"/>: one of its type, or null where it takes null.</summary>
 	public abstract bool Accepts(object? value);
@@ -34,8 +54,25 @@ internal abstract class ObjectBinding
 internal sealed class ObjectBinding<T>(DependencyObject owner, IAnimationTarget<T> target) : ObjectBinding
 {
 	private T _start = default!;
+	private T _saved = default!;
+	private bool _hadSaved;
 
 	public override IAnimationTarget Property => target;
+
+	public override DependencyObject Owner => owner;
+
+	public override void SaveAnimated() => _hadSaved = target.TryReadAnimated(owner, out _saved);
+
+	public override void RestoreAnimated()
+	{
+		if (_hadSaved)
+			target.Write(owner, _saved);
+		else
+			target.Release(owner);
+		_saved = default!; // hold no brush or other object past the restore
+	}
+
+	public override void DiscardSaved() => _saved = default!; // nor past a change that went ahead
 
 	public override bool Accepts(object? value) => value is T || (value is null && default(T) is null);
 
