@@ -176,6 +176,25 @@ public sealed class RootBindTests
 		OrderRow(view.Deferred).CaptionOnce.ShouldBe("changed");
 	}
 
+	/// <summary>A row's bindings are read in the order the markup gives them, its OneTime RootBinds among the rest, as it is
+	/// built and as it joins a live tree: a ComboBox's choices from the view arrive before the index that picks among them,
+	/// which the ComboBox would take as no choice while it had none. Rows built while InitializeComponent runs, and rows
+	/// built once their items are bound, both show their row's choice.</summary>
+	[Test]
+	public void A_rows_choices_from_the_view_arrive_before_the_index_that_picks_among_them()
+	{
+		var view = new RootBindChoiceView();
+		_ = new UIRoot(new DrawListId(0)) { Content = view };
+
+		var early = (ComboBox)view.Early.ItemsHost!.Children[0];
+		var deferred = (ComboBox)view.Deferred.ItemsHost!.Children[0];
+		early.Choices().Count.ShouldBe(3);
+		early.SelectedIndex.ShouldBe(1);
+		deferred.Choices().Count.ShouldBe(3);
+		deferred.SelectedIndex.ShouldBe(2);
+		view.Rows[0].Choice.ShouldBe(2);
+	}
+
 	// --- Generator ---
 
 	private const string CodeBehind = """
@@ -254,8 +273,8 @@ public sealed class RootBindTests
 	}
 
 	/// <summary>A RootBind is OneTime unless its Mode says otherwise, as an {x:Bind} is. The row's helper reads it as the row
-	/// is built and again as it joins a live tree (ReadOnce), and follows nothing for it; the row's item binding is still
-	/// read once in the factory.</summary>
+	/// is built and again as it joins a live tree, with its others in markup order (ReadAll), and follows nothing for it;
+	/// the row's item binding is still read once in the factory.</summary>
 	[Test]
 	public void A_RootBind_is_OneTime_read_as_the_row_is_built_and_as_it_joins_a_live_tree()
 	{
@@ -264,8 +283,8 @@ public sealed class RootBindTests
 		text.ShouldContain(".CommandParameter = __data;");
 		text.ShouldContain("internal global::Demo.V _page = null!;");
 		text.ShouldContain(".Command = _page.ViewModel?.Decide;");
-		System.Text.RegularExpressions.Regex.Matches(text, @"\bReadOnce\(\);").Count.ShouldBe(2); // in Initialize and Attach
-		text.ShouldContain("public void ReadOnce()");
+		System.Text.RegularExpressions.Regex.Matches(text, @"\bReadAll\(\);").Count.ShouldBe(2); // in Initialize and Attach
+		text.ShouldContain("private void ReadAll()");
 		text.ShouldNotContain("Track(_");
 		text.ShouldNotContain(".Command = __page.");
 	}
@@ -394,7 +413,31 @@ public sealed class RootBindTests
 			var diagnostic = XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldHaveSingleItem();
 			diagnostic.Id.ShouldBe("VYSARA025");
 			diagnostic.GetMessage().ShouldContain("no view's root");
+			diagnostic.GetMessage().ShouldContain("{vysara:RootBind} in a ControlTemplate");
+			At(diagnostic, xaml).ShouldStartWith("""Tag="{vysara:RootBind ViewModel}" """);
 		}
+	}
+
+	/// <summary>An ItemsPanelTemplate builds its panel with no view's root to start at either, and the report names it, at the
+	/// binding's own line and column.</summary>
+	[Test]
+	public void A_RootBind_in_an_ItemsPanelTemplate_is_VYSARA025_and_says_so()
+	{
+		var xaml = View("""<ItemsControl><ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Tag="{vysara:RootBind ViewModel}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel></ItemsControl>""");
+
+		var diagnostic = XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldHaveSingleItem();
+		diagnostic.Id.ShouldBe("VYSARA025");
+		diagnostic.GetMessage().ShouldContain("{vysara:RootBind} in an ItemsPanelTemplate");
+		diagnostic.GetMessage().ShouldNotContain("ControlTemplate");
+		At(diagnostic, xaml).ShouldStartWith("""Tag="{vysara:RootBind ViewModel}" """);
+	}
+
+	// The markup from where a diagnostic points, its line and column in Test.xaml, to the end of that line.
+	private static string At(Microsoft.CodeAnalysis.Diagnostic diagnostic, string xaml)
+	{
+		var span = diagnostic.Location.GetLineSpan();
+		span.Path.ShouldBe("Test.xaml");
+		return xaml.Split('\n')[span.StartLinePosition.Line][span.StartLinePosition.Character..];
 	}
 
 	[Test]

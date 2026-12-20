@@ -21,8 +21,12 @@ partial class XamlSourceGenerator
 	{
 		if (spec.FromRoot && scope.PageExpr is null)
 		{
-			gen.Report(OutsideSubset, attr, "{vysara:RootBind} in a ControlTemplate",
-				" (a ControlTemplate is shared by every control it is applied to, and has no view's root to start at; follow the templated control with {TemplateBinding} or {x:Bind})");
+			if (attr.Parent?.Ancestors().FirstOrDefault(static a => a.Name.LocalName is "ControlTemplate" or "ItemsPanelTemplate")?.Name.LocalName == "ItemsPanelTemplate")
+				gen.Report(OutsideSubset, attr, "{vysara:RootBind} in an ItemsPanelTemplate",
+					" (an ItemsPanelTemplate builds its panel with no view's root to start at; give the panel its values directly)");
+			else
+				gen.Report(OutsideSubset, attr, "{vysara:RootBind} in a ControlTemplate",
+					" (a ControlTemplate is shared by every control it is applied to, and has no view's root to start at; follow the templated control with {TemplateBinding} or {x:Bind})");
 			return;
 		}
 
@@ -534,14 +538,15 @@ partial class XamlSourceGenerator
 	// template's helper whose paths start at the page too (`pageType`) keeps the page beside the item, and follows the
 	// objects along those paths as it follows the item's, while its element is in a live tree, so a page or view model that
 	// outlives the element holds none of it once it has left. Its OneTime bindings from the page it reads as it is
-	// initialized and again whenever its element joins a live tree (ReadOnce), and follows nothing for them.
+	// initialized and again whenever its element joins a live tree, with the rest in markup order (ReadAll), and follows
+	// nothing for them.
 	private static string BindingsClass(string className, string rootType, List<Bind> binds, bool template, string indent, string? pageType = null)
 	{
 		var sb = new StringBuilder();
 		void Line(string text = "") => sb.AppendLine(text.Length == 0 ? "" : indent + text);
 		var page = pageType is null ? null : "_page";
 		// A template's OneTime bindings, which start at the page (AddBind), are read when the element is built and again
-		// whenever it joins a live tree (ReadOnce), and never followed; every other binding here is followed.
+		// whenever it joins a live tree (ReadAll), and never followed; every other binding here is followed.
 		var followed = Enumerable.Range(0, binds.Count).Where(i => binds[i].OneWay).ToList();
 		var once = Enumerable.Range(0, binds.Count).Where(i => !binds[i].OneWay).ToList();
 
@@ -584,9 +589,7 @@ partial class XamlSourceGenerator
 		}
 		if (!template)
 			Line("\t\tSubscribe();");
-		Line("\t\tUpdate();");
-		if (once.Count > 0)
-			Line("\t\tReadOnce();");
+		Line(once.Count > 0 ? "\t\tReadAll();" : "\t\tUpdate();");
 		Line("\t}");
 		Line();
 		if (template)
@@ -594,9 +597,7 @@ partial class XamlSourceGenerator
 			Line("\tpublic void Attach()");
 			Line("\t{");
 			Line("\t\tSubscribe();");
-			Line("\t\tUpdate();");
-			if (once.Count > 0)
-				Line("\t\tReadOnce();");
+			Line(once.Count > 0 ? "\t\tReadAll();" : "\t\tUpdate();");
 			Line("\t}");
 			Line();
 			Line("\tpublic void Detach() => StopTracking();");
@@ -626,11 +627,14 @@ partial class XamlSourceGenerator
 			Line($"\t\tUpdate_{i}();");
 		Line("\t}");
 		Line();
+		// A template's OneTime bindings are read with the rest, in the order the markup gives them, as the element is built
+		// and as it joins a live tree, so a row's ItemsSource from the view arrives before the SelectedIndex that picks
+		// among its items.
 		if (once.Count > 0)
 		{
-			Line("\tpublic void ReadOnce()");
+			Line("\tprivate void ReadAll()");
 			Line("\t{");
-			foreach (var i in once)
+			for (var i = 0; i < binds.Count; i++)
 				Line($"\t\tUpdate_{i}();");
 			Line("\t}");
 			Line();

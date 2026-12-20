@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	A row's ComboBox takes its choices from the view through a OneTime {vysara:RootBind} and its index from the row, TwoWay.
+	The view's constructor sets the choices after InitializeComponent, so a row has them only once it joins a live tree, and
+	its index must arrive after them, as the markup orders the two, or the ComboBox takes it as no choice. One list builds
+	its rows while InitializeComponent runs (its items are a resource); the other once its items are bound. RootBindTests
+	runs it.
+-->
+<ContentControl xmlns="https://github.com/AtomicBlom/Vysara/ui"
+				xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+				xmlns:vysara="https://github.com/AtomicBlom/Vysara/extensions"
+				xmlns:local="using:BinaryVibrance.Vysara.Tests.Sample"
+				x:Class="BinaryVibrance.Vysara.Tests.Sample.RootBindChoiceView">
+	<StackPanel>
+		<StackPanel.Resources>
+			<local:ChoiceRows x:Key="Rows" />
+		</StackPanel.Resources>
+		<ItemsControl x:Name="Early" ItemsSource="{StaticResource Rows}">
+			<ItemsControl.ItemTemplate>
+				<DataTemplate x:DataType="local:ChoiceRow">
+					<ComboBox ItemsSource="{vysara:RootBind Choices}" SelectedIndex="{x:Bind Choice, Mode=TwoWay}" />
+				</DataTemplate>
+			</ItemsControl.ItemTemplate>
+		</ItemsControl>
+		<ItemsControl x:Name="Deferred" ItemsSource="{x:Bind Rows}">
+			<ItemsControl.ItemTemplate>
+				<DataTemplate x:DataType="local:ChoiceRow">
+					<ComboBox ItemsSource="{vysara:RootBind Choices}" SelectedIndex="{x:Bind Choice, Mode=TwoWay}" />
+				</DataTemplate>
+			</ItemsControl.ItemTemplate>
+		</ItemsControl>
+	</StackPanel>
+</ContentControl>
