@@ -1,4 +1,5 @@
 using BinaryVibrance.Vysara.Controls;
+using BinaryVibrance.Vysara.Drawing;
 using BinaryVibrance.Vysara.Media;
 
 namespace BinaryVibrance.Vysara.Tests;
@@ -43,5 +44,28 @@ public sealed class VisualTreeTests
 		panel.Children.Count.ShouldBe(1);
 		panel.Children.IndexOf(second).ShouldBe(0);
 		panel.Children.Remove(first).ShouldBeFalse();
+	}
+
+	[Test]
+	public void Loading_is_raised_each_time_an_element_joins_a_live_tree_before_its_children_join()
+	{
+		var child = new Border();
+		var parent = new Border { Child = child };
+		var heard = new List<string>();
+		parent.Loading += (sender, _) =>
+		{
+			sender.ShouldBeSameAs(parent);
+			heard.Add(child.AttachedRoot is null ? "parent" : "parent, child live");
+		};
+		child.Loading += (_, _) => heard.Add("child");
+
+		heard.ShouldBeEmpty(); // not in a live tree yet
+		var root = new UIRoot(new DrawListId(0)) { Content = parent };
+		heard.ShouldBe(["parent", "child"]);
+
+		root.Content = null;
+		heard.Count.ShouldBe(2);
+		root.Content = parent;
+		heard.ShouldBe(["parent", "child", "parent", "child"]);
 	}
 }

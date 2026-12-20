@@ -94,6 +94,14 @@ public abstract class DependencyObject
 	// value type. Only allocated when a template wires one.
 	private Dictionary<int, Delegate>? _templateTargets;
 
+	// The callbacks RegisterPropertyChangedCallback registered, by property, each with the token that removes it. A
+	// property's array is replaced, never changed, so a callback that registers or unregisters one while they are being
+	// called changes nothing about that call. Only allocated when one is registered.
+	private Dictionary<int, (long Token, DependencyPropertyChangedCallback Callback)[]>? _changeCallbacks;
+
+	// The last token RegisterPropertyChangedCallback handed out, on any object.
+	private static long s_lastCallbackToken;
+
 	/// <summary>Read the property's resolved value (top of the precedence ladder, else its typed default), coerced. A
 	/// field-backed property's field holds it already.</summary>
 	public TValue GetValue<TOwner, TValue>(DependencyProperty<TOwner, TValue> dp) where TOwner : DependencyObject =>
@@ -270,6 +278,8 @@ public abstract class DependencyObject
 		if (_templateTargets is not null && _templateTargets.TryGetValue(dp.GlobalIndex, out var push))
 			((Action<TValue>)push)(newValue);
 		dp.Metadata.Inherits?.PassDown(this, newValue, slot.Set != 0);
+		if (_changeCallbacks is not null)
+			RaiseChangeCallbacks(dp);
 	}
 
 	// The local value of a field-backed property that holds no slot: it lives in the owner's field, and its bit in
@@ -299,6 +309,8 @@ public abstract class DependencyObject
 		if (_templateTargets is not null && _templateTargets.TryGetValue(dp.GlobalIndex, out var push))
 			((Action<TValue>)push)(value);
 		dp.Metadata.Inherits?.PassDown(this, value, hasValue);
+		if (_changeCallbacks is not null)
+			RaiseChangeCallbacks(dp);
 	}
 
 	/// <summary>Wire a OneWay <c>{TemplateBinding}</c> from <paramref name="source"/> on this object to a child setter.
@@ -345,6 +357,52 @@ public abstract class DependencyObject
 	// Drop every template binding registered on this object: its template is being replaced, and the parts they push to
 	// with it. A type with a template binding of another kind (ContentControl's content) drops that too.
 	internal virtual void ClearTemplateBindings() => _templateTargets = null;
+
+	/// <summary>Call <paramref name="callback"/> whenever the value of <paramref name="dp"/> on this object changes, from
+	/// any level (a local value, a style's, a template's, an inherited one or an animation's), after the property's own
+	/// change handling, as WinUI's <c>RegisterPropertyChangedCallback</c> does. A compiled <c>{x:Bind}</c> follows an
+	/// element's dependency property through it.</summary>
+	/// <param name="dp">The property to follow.</param>
+	/// <param name="callback">Called with this object and <paramref name="dp"/> after each change.</param>
+	/// <returns>The token that <see cref="UnregisterPropertyChangedCallback"/> removes the callback with.</returns>
+	public long RegisterPropertyChangedCallback(DependencyProperty dp, DependencyPropertyChangedCallback callback)
+	{
+		ArgumentNullException.ThrowIfNull(dp);
+		ArgumentNullException.ThrowIfNull(callback);
+		var token = Interlocked.Increment(ref s_lastCallbackToken);
+		_changeCallbacks ??= [];
+		_changeCallbacks[dp.GlobalIndex] = _changeCallbacks.TryGetValue(dp.GlobalIndex, out var existing)
+			? [.. existing, (token, callback)]
+			: [(token, callback)];
+		return token;
+	}
+
+	/// <summary>Stop calling the callback that <see cref="RegisterPropertyChangedCallback"/> returned
+	/// <paramref name="token"/> for. A token it no longer holds, or never did, changes nothing.</summary>
+	/// <param name="dp">The property the callback follows.</param>
+	/// <param name="token">The token <see cref="RegisterPropertyChangedCallback"/> returned.</param>
+	public void UnregisterPropertyChangedCallback(DependencyProperty dp, long token)
+	{
+		ArgumentNullException.ThrowIfNull(dp);
+		if (_changeCallbacks is null || !_changeCallbacks.TryGetValue(dp.GlobalIndex, out var existing))
+			return;
+		var kept = Array.FindAll(existing, c => c.Token != token);
+		if (kept.Length == existing.Length)
+			return;
+		if (kept.Length > 0)
+			_changeCallbacks[dp.GlobalIndex] = kept;
+		else
+			_changeCallbacks.Remove(dp.GlobalIndex);
+	}
+
+	// Call what RegisterPropertyChangedCallback registered for `dp`, once its value on this object has changed.
+	private void RaiseChangeCallbacks(DependencyProperty dp)
+	{
+		if (_changeCallbacks is null || !_changeCallbacks.TryGetValue(dp.GlobalIndex, out var callbacks))
+			return;
+		foreach (var (_, callback) in callbacks)
+			callback(this, dp);
+	}
 
 	private ValueSlot<TValue>? Slot<TOwner, TValue>(DependencyProperty<TOwner, TValue> dp) where TOwner : DependencyObject =>
 		_slots is not null && _slots.TryGetValue(dp.GlobalIndex, out var s) ? (ValueSlot<TValue>)s : null;

@@ -150,7 +150,8 @@ partial class XamlSourceGenerator
 	private sealed class XBindSpec
 	{
 		public PathSpec Path { get; set; } = PathSpec.Empty;
-		// "prefix:Type.Method" for a function binding.
+		// The method a function binding calls: a path from the root to it ("Format", "ViewModel.Format"), or
+		// "prefix:Type.Method" for a static method named through its type's xmlns prefix.
 		public string? Function { get; set; }
 		public List<PathSpec> Arguments { get; } = [];
 		public bool OneWay { get; set; }
@@ -175,12 +176,13 @@ partial class XamlSourceGenerator
 		public override string ToString() => Owner is null ? string.Join(".", Segments) : $"{Owner}.{string.Join(".", Segments)}";
 	}
 
-	// Parse "x:Bind [path | prefix:Type.Method(path, …)][, Mode=OneTime|OneWay|TwoWay][, FallbackValue=X][, TargetNullValue=Y]";
+	// Parse "x:Bind [path | function(path, …)][, Mode=OneTime|OneWay|TwoWay][, FallbackValue=X][, TargetNullValue=Y]";
 	// null when `inner` is not an x:Bind at all. A path is a dotted member chain of any depth (Property, A.B.C.D), read with
 	// every reference-typed intermediate null-conditional so a null anywhere up the chain falls back rather than throwing;
 	// one may start at a static member of a type named through its xmlns prefix (local:Settings.Current.Name).
-	// A function names a static method through its type's xmlns prefix, as WinUI's function bindings do, and takes paths;
-	// commas between its arguments are its own, not the options'.
+	// A function names a method as WinUI's function bindings do, by a path from the root (Format, ViewModel.Format) or as a
+	// static method through its type's xmlns prefix (local:Format.Percent), and takes paths; commas between its arguments
+	// are its own, not the options'.
 	private static XBindSpec? ParseXBind(string inner)
 	{
 		var text = inner.Trim();
@@ -249,8 +251,8 @@ partial class XamlSourceGenerator
 			var dot = name.LastIndexOf('.');
 			if (!head.EndsWith(")", StringComparison.Ordinal))
 				spec.Error = "a function's arguments end with ')'";
-			else if (colon <= 0 || dot < colon || !IsIdentifier(name.Substring(0, colon)) || ParsePath(name.Substring(colon + 1)) is null)
-				spec.Error = $"a function is a static method named with its type's xmlns prefix, as local:Format.Percent(Level); '{name}' is not";
+			else if (colon < 0 ? ParsePath(name) is null : colon == 0 || dot < colon || !IsIdentifier(name.Substring(0, colon)) || ParsePath(name.Substring(colon + 1)) is null)
+				spec.Error = $"a function is a method named by a path from the root, as Format(Level) or ViewModel.Format(Level), or a static method named with its type's xmlns prefix, as local:Format.Percent(Level); '{name}' is not";
 			else
 			{
 				spec.Function = name;

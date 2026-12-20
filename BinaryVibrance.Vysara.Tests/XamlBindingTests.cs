@@ -1,3 +1,4 @@
+using BinaryVibrance.Vysara.Drawing;
 using BindingView = BinaryVibrance.Vysara.Tests.Sample.BindingView;
 
 namespace BinaryVibrance.Vysara.Tests;
@@ -10,11 +11,13 @@ namespace BinaryVibrance.Vysara.Tests;
 public sealed class XamlBindingTests
 {
 	[Test]
-	public void OneWay_bind_pushes_the_initial_value_and_tracks_changes()
+	public void OneWay_bind_pushes_the_initial_value_as_the_view_loads_and_tracks_changes()
 	{
 		var view = new BindingView();
+		view.Label.Text.ShouldBe("");              // nothing is read until the view joins a live tree, as in WinUI
 
-		view.Label.Text.ShouldBe("start");        // initial OneWay push at Initialize
+		_ = new UIRoot(new DrawListId(0)) { Content = view.Root };
+		view.Label.Text.ShouldBe("start");        // initial OneWay push at Loading
 
 		view.ViewModel.Caption = "changed";
 		view.Label.Text.ShouldBe("changed");       // INPC PropertyChanged → Update_0

@@ -16,11 +16,14 @@ namespace BinaryVibrance.Vysara.SourceGen;
 /// both against the <see cref="Compilation"/> semantic model.
 /// <para>
 /// Compiled data + event binding: <c>{x:Bind path[, Mode=OneTime|OneWay|TwoWay][, FallbackValue=X][, TargetNullValue=Y]}</c>
-/// on a property emits a typed <c>&lt;Class&gt;_Bindings</c> helper (Initialize/Update/Subscribe/StopTracking +
-/// INPC tracking that switches on <c>PropertyName</c> literals). TwoWay additionally wires the control's
+/// on a property emits a typed <c>&lt;Class&gt;_Bindings</c> helper, the view's <c>Bindings</c> as in WinUI
+/// (Initialize/Update/StopTracking), first read as the view joins a live tree (<c>Loading</c>), which follows INPC by
+/// <c>PropertyName</c> literals and the dependency properties of the elements a path passes through. A path may start at
+/// a named element of the view. TwoWay additionally wires the control's
 /// <c>{PropertyName}Changed</c> event back to the source, converting a nullable or numeric control value for it, and reads
 /// the source again after writing it, so a source that refuses or coerces a value is shown as it is. The path may instead be
-/// a function, <c>prefix:Type.Method(path, …)</c>: a static method called again whenever an argument's path changes. A bool
+/// a function, <c>Format(path, …)</c>, <c>ViewModel.Format(path, …)</c> or <c>prefix:Type.Method(path, …)</c>: a method
+/// called again whenever an argument's path, or the path to what it is called on, changes. A bool
 /// shown on a <c>Visibility</c> converts as WinUI's does (true Visible). In a <c>DataTemplate</c> the root is the item
 /// (<c>{x:Bind}</c> with no path is the item itself), and a OneWay or TwoWay binding is tracked by a helper made for each
 /// element the template builds, attached while that element is in a live tree (<c>DataTemplate.SetBindings</c>).
@@ -234,7 +237,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 
 	// A property path an {x:Bind} reads from its root (the page, or a template's item), or from a static member of
 	// StaticOwner, the type it names through its xmlns prefix: its members and the type each one reads. Empty for the root
-	// itself, a template's {x:Bind} with no path.
+	// itself: a template's {x:Bind} with no path, or the receiver of a function that is a method of the root.
 	private sealed class BindPath(string[] segments, ITypeSymbol[] resultTypes)
 	{
 		public string[] Segments { get; } = segments;
@@ -248,6 +251,10 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// Whether a template's path starts at the view's root, reached through the page the template's factory was given,
 		// rather than at its item: a {vysara:RootBind} inside a DataTemplate.
 		public bool FromPage { get; init; }
+		// For each member, the dependency property behind it, fully qualified, where the object it is read from is a
+		// DependencyObject that declares one (TextBox.TextProperty for Search.Text): what a OneWay binding follows through
+		// RegisterPropertyChangedCallback, as WinUI's x:Bind does. Empty until FollowDependencyProperties fills it.
+		public string?[] DependencyProperties { get; set; } = [];
 
 		// Where the path is read from: the static owner, fully qualified, the page (`page`) for a path from it, or else `root`.
 		public string Root(string root, string? page = null) =>
@@ -261,7 +268,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public static BindTarget Of(IPropertySymbol property) => new(property.Name, property.Type, property, null);
 	}
 
-	// One resolved x:Bind binding: a path, or a static function of paths; the property it sets; how its value converts on
+	// One resolved x:Bind binding: a path, or a function of paths; the property it sets; how its value converts on
 	// the way in (a bool shown as a Visibility) and, for TwoWay, on the way back.
 	private sealed class Bind
 	{
@@ -278,6 +285,10 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public BindPath? Path { get; set; }
 		public IMethodSymbol? Function { get; set; }
 		public BindPath[] Arguments { get; set; } = [];
+		// The object a function that is a method of something is called on, as a path from the root: empty for a method of
+		// the root itself ({x:Bind Format(Level)}), ViewModel for {x:Bind ViewModel.Format(Level)}; null for a static
+		// method named through its type's xmlns prefix.
+		public BindPath? FunctionReceiver { get; set; }
 		// The type of the value: the path's leaf, the function's return type, or the item for a template's {x:Bind}.
 		public ITypeSymbol LeafType { get; set; } = null!;
 		public bool OneWay { get; set; }  // TwoWay also pushes source → control
@@ -287,8 +298,9 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public bool ToVisibility { get; set; }
 		// The control's value converted for the source, `{0}` standing for it.
 		public string WriteBack { get; set; } = "{0}";
-		// The paths whose changes the binding follows: its own, or its function's arguments.
-		public IEnumerable<BindPath> Tracked => Function is not null ? Arguments : Path is { } path ? [path] : [];
+		// The paths whose changes the binding follows: its own, or its function's receiver and arguments.
+		public IEnumerable<BindPath> Tracked => Function is not null ? FunctionReceiver is { } receiver ? [receiver, .. Arguments] : Arguments
+			: Path is { } path ? [path] : [];
 	}
 
 	private sealed class Gen(Compilation compilation, string path, SourceText text, INamedTypeSymbol? pageType, CancellationToken ct)
@@ -299,7 +311,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public INamedTypeSymbol? PageType { get; } = pageType;
 		// The view's class (x:Class), fully qualified: the type a DataTemplate's factory takes the page as.
 		public string PageClass { get; init; } = "";
-		// The view's x:Name'd elements and their types, which a {vysara:RootBind}'s path may start at (PageElements).
+		// The view's x:Name'd elements and their types, which a path from the view's root may start at (PageElements).
 		public Dictionary<string, INamedTypeSymbol> PageNames { get; set; } = [];
 		public CancellationToken Ct { get; } = ct;
 		public List<string> Fields { get; } = [];
@@ -358,11 +370,11 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public void Emit(string statement) => Body.AppendLine("\t\t" + statement);
 	}
 
-	// The view's x:Name'd elements and their types, which a {vysara:RootBind}'s path may start at, as an {x:Bind}'s may in
-	// WinUI: every UIElement built in InitializeComponent below the root with a usable name, but none inside a template,
-	// whose names are its own. Collected before anything is built, so a template may name an element declared below it,
-	// since the view's fields are all there before any row reads them. A name given twice is the first element's, as its
-	// field is.
+	// The view's x:Name'd elements and their types, which a path from the view's root may start at (an {x:Bind}'s on the
+	// view, as in WinUI, and a {vysara:RootBind}'s anywhere): every UIElement built in InitializeComponent below the root
+	// with a usable name, but none inside a template, whose names are its own. Collected before anything is built, so a
+	// binding may name an element declared below it, since the view's fields are all there before any binding reads them.
+	// A name given twice is the first element's, as its field is.
 	private static Dictionary<string, INamedTypeSymbol> PageElements(Gen gen, XElement root)
 	{
 		var names = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
@@ -426,11 +438,11 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		var rootTypeName = gen.RootType?.ToDisplayString() ?? "global::BinaryVibrance.Vysara.UIElement";
 		var rootIsSealed = gen.RootType?.IsSealed ?? true;
 
-		// OneTime bindings (no Mode or Mode=OneTime) are emitted as direct assignments in InitializeComponent.
-		// OneWay/TwoWay bindings need a _Bindings tracking class for INPC subscriptions.
-		var oneTimeBindings = gen.Bindings.Where(b => !b.OneWay).ToList();
-		var trackingBindings = gen.Bindings.Where(b => b.OneWay).ToList();
-		var hasBindings = trackingBindings.Count > 0;
+		// Every binding on the view goes to its _Bindings helper, the view's Bindings, which reads them all as the view's
+		// root first joins a live tree (its Loading), as WinUI's does, so what the constructor sets after InitializeComponent
+		// is what they show. A root that is no FrameworkElement has no Loading, and is read at the end of InitializeComponent.
+		var hasBindings = gen.Bindings.Count > 0;
+		var rootLoads = gen.FrameworkElementType is { } frameworkElement && gen.RootType is { } loadingRoot && IsAssignableTo(loadingRoot, frameworkElement);
 
 		var sb = new StringBuilder();
 		sb.AppendLine("// <auto-generated/> by BinaryVibrance.Vysara.SourceGen");
@@ -443,19 +455,18 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		foreach (var f in gen.Fields)
 			sb.AppendLine($"\t{f}");
 		if (hasBindings)
-			sb.AppendLine($"\tprivate {cls}_Bindings? __bindings;");
+			sb.AppendLine($"\tprivate {cls}_Bindings Bindings = null!;");
 		sb.AppendLine();
 		sb.AppendLine("\tpublic void InitializeComponent()");
 		sb.AppendLine("\t{");
 		sb.Append(gen.Body);
-		foreach (var b in oneTimeBindings)
-			sb.AppendLine($"\t\t{AssignStatement(b, "this", b.TargetVar)}");
+
 		foreach (var wire in gen.EventWires)
 			sb.AppendLine($"\t\t{wire}");
 		if (hasBindings)
 		{
-			sb.AppendLine($"\t\t__bindings = new {cls}_Bindings(this);");
-			sb.AppendLine("\t\t__bindings.Initialize();");
+			sb.AppendLine($"\t\tBindings = new {cls}_Bindings(this);");
+			sb.AppendLine(rootLoads ? $"\t\t{rootVar}.Loading += Bindings.Loading;" : "\t\tBindings.Initialize();");
 		}
 		sb.Append(SourceRecordBlock(pageScope));
 		// Register for XAML Hot Reload with no-capture delegates (the registry holds only a weak reference). Inert
@@ -467,12 +478,23 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		sb.AppendLine("\t}");
 		sb.AppendLine();
 		// Re-runs construction in place for XAML Hot Reload: detach the old binding subscriptions, then rebuild the
-		// tree (a fresh Root + bindings). A composition root's new Root takes the old one's place, and the code-behind's
-		// OnComponentRebuilt runs last, once the rebuilt tree is where the old one was.
+		// tree (a fresh Root + bindings). A composition root's new Root takes the old one's place, and the new bindings are
+		// read at once where the old ones had been, since a root already in its live tree raises no Loading. The
+		// code-behind's OnComponentRebuilt runs last, once the rebuilt tree is where the old one was.
 		sb.AppendLine("\tpublic void RebuildComponent()");
 		sb.AppendLine("\t{");
 		if (hasBindings)
-			sb.AppendLine("\t\t__bindings?.StopTracking();");
+		{
+			// A view hot reload has just given its first binding has no helper yet.
+			sb.AppendLine("\t\tvar __old = Bindings;");
+			sb.AppendLine("\t\tvar __bound = __old is not null && __old.IsInitialized;");
+			sb.AppendLine("\t\tif (__old is not null)");
+			sb.AppendLine("\t\t{");
+			sb.AppendLine("\t\t\t__old.StopTracking();");
+			if (rootLoads)
+				sb.AppendLine($"\t\t\t{rootVar}.Loading -= __old.Loading;");
+			sb.AppendLine("\t\t}");
+		}
 		if (rootIsSealed)
 			sb.AppendLine($"\t\tvar __oldRoot = {rootVar};");
 		// Only a Panel root needs Children cleared before re-running InitializeComponent; other roots
@@ -484,6 +506,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		sb.AppendLine("\t\tInitializeComponent();");
 		if (rootIsSealed)
 			sb.AppendLine($"\t\tglobal::BinaryVibrance.Vysara.HotReload.ReplaceRoot(__oldRoot, {rootVar});");
+		if (hasBindings)
+			sb.AppendLine("\t\tif (__bound) Bindings.Initialize();");
 		sb.AppendLine("\t\tOnComponentRebuilt();");
 		sb.AppendLine("\t}");
 		sb.AppendLine();
@@ -500,7 +524,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 
 		var main = new GeneratedSource(MakeHintName(fullClass, ""), sb.ToString());
 		var sources = hasBindings
-			? new[] { main, EmitBindings(fullClass, ns, cls, trackingBindings) }
+			? new[] { main, EmitBindings(fullClass, ns, cls, gen.Bindings) }
 			: new[] { main };
 		return new GenResult(sources, gen.Diagnostics.ToArray());
 	}

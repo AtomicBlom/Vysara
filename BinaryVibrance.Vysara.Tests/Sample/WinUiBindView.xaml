@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	{x:Bind} as WinUI's behaves: read as the view joins a live tree, so the view model its constructor sets after
+	InitializeComponent is what it shows; a path from a named element of the view, declared above or below it, following
+	that element's dependency property; a TwoWay control; and functions that are a method of the view, of an object a path
+	reaches, and of a template's item. XBindLikeWinUiTests runs it.
+-->
+<StackPanel xmlns="https://github.com/AtomicBlom/Vysara/ui"
+            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+            xmlns:local="using:BinaryVibrance.Vysara.Tests.Sample"
+            x:Class="BinaryVibrance.Vysara.Tests.Sample.WinUiBindView">
+	<TextBlock x:Name="Echo" Text="{x:Bind Search.Text, Mode=OneWay}" />
+	<TextBox x:Name="Search" Text="seed" />
+	<TextBlock x:Name="EchoOnce" Text="{x:Bind Search.Text}" />
+	<TextBlock x:Name="Caption" Text="{x:Bind ViewModel.Caption}" />
+	<TextBlock x:Name="LiveCaption" Text="{x:Bind ViewModel.Caption, Mode=OneWay}" />
+	<TextBlock x:Name="Shouted" Text="{x:Bind Shout(ViewModel.Caption), Mode=OneWay}" />
+	<TextBlock x:Name="Described" Text="{x:Bind ViewModel.Formatter.Describe(Search.Text), Mode=OneWay}" />
+	<Slider x:Name="Volume" Maximum="100" Value="{x:Bind ViewModel.Volume, Mode=TwoWay}" />
+	<ItemsControl x:Name="Rows" ItemsSource="{x:Bind ViewModel.Items}">
+		<ItemsControl.ItemTemplate>
+			<DataTemplate x:DataType="local:WinUiBindItem">
+				<TextBlock Text="{x:Bind Describe()}" />
+			</DataTemplate>
+		</ItemsControl.ItemTemplate>
+	</ItemsControl>
+</StackPanel>
