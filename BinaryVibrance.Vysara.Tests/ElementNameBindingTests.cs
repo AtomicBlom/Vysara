@@ -124,6 +124,59 @@ public sealed class ElementNameBindingTests
 		currency.Text.ShouldBe("USD");
 	}
 
+	// The one row of `list` in ElementNameOrderView: the element declared below the lists read once, the page's caption
+	// read once, and the caption followed.
+	private static (string Later, string CaptionOnce, string Caption) OrderRow(ItemsControl list)
+	{
+		var row = (StackPanel)list.ItemsHost!.Children[0];
+		return (((TextBlock)row.Children[0]).Text, ((TextBlock)row.Children[1]).Text, ((TextBlock)row.Children[2]).Text);
+	}
+
+	/// <summary>An items control given its items by a {StaticResource} builds its rows while the page is still being built,
+	/// when an element declared below it isn't there yet. A row reads the page again as it joins a live tree, so it shows the
+	/// element once it is live, as a row built once the page is shows it from the start.</summary>
+	[Test]
+	public void A_row_built_before_the_page_is_reads_an_element_declared_below_it_once_live()
+	{
+		var view = new ElementNameOrderView();
+		OrderRow(view.Early).Later.ShouldBe(""); // built before Later was
+		OrderRow(view.Deferred).Later.ShouldBe("later");
+
+		_ = new UIRoot(new DrawListId(0)) { Content = view };
+		OrderRow(view.Early).Later.ShouldBe("later");
+		OrderRow(view.Deferred).Later.ShouldBe("later");
+	}
+
+	/// <summary>What the page's constructor sets after InitializeComponent reaches every row as it joins a live tree,
+	/// Mode=OneTime too.</summary>
+	[Test]
+	public void A_page_value_set_after_InitializeComponent_reaches_rows_as_they_join_a_live_tree()
+	{
+		var view = new ElementNameOrderView();
+		OrderRow(view.Early).CaptionOnce.ShouldBe("unset");
+		OrderRow(view.Deferred).CaptionOnce.ShouldBe("unset");
+
+		_ = new UIRoot(new DrawListId(0)) { Content = view };
+		OrderRow(view.Early).ShouldBe(("later", "set after", "set after"));
+		OrderRow(view.Deferred).ShouldBe(("later", "set after", "set after"));
+	}
+
+	/// <summary>A OneTime page binding is read as its row joins a live tree, not followed while it is there.</summary>
+	[Test]
+	public void A_OneTime_page_binding_is_read_again_on_joining_but_not_followed()
+	{
+		var view = new ElementNameOrderView();
+		var root = new UIRoot(new DrawListId(0)) { Content = view };
+
+		view.Caption = "changed";
+		OrderRow(view.Deferred).CaptionOnce.ShouldBe("set after");
+		OrderRow(view.Deferred).Caption.ShouldBe("changed");
+
+		root.Content = null;
+		root.Content = view;
+		OrderRow(view.Deferred).CaptionOnce.ShouldBe("changed");
+	}
+
 	// --- Generator ---
 
 	private const string CodeBehind = """
@@ -197,14 +250,20 @@ public sealed class ElementNameBindingTests
 		System.Text.RegularExpressions.Regex.IsMatch(text, @"Factory = __item => __Template\d+\(__page, __item\)").ShouldBeTrue();
 	}
 
+	/// <summary>A OneTime page binding is read by the row's helper as the row is built and again as it joins a live tree
+	/// (ReadOnce), and nothing is followed for it; the row's item binding is still read once in the factory.</summary>
 	[Test]
-	public void A_OneTime_page_binding_is_read_in_the_factory()
+	public void A_OneTime_page_binding_is_read_as_the_row_is_built_and_as_it_joins_a_live_tree()
 	{
 		var text = Generated(Rows("""<Button Command="{Binding ElementName=Root, Path=ViewModel.Decide, Mode=OneTime}" CommandParameter="{x:Bind}" />"""));
 
-		text.ShouldContain(".Command = __page.ViewModel?.Decide;");
 		text.ShouldContain(".CommandParameter = __data;");
-		text.ShouldNotContain("IDataTemplateBindings");
+		text.ShouldContain("internal global::Demo.V _page = null!;");
+		text.ShouldContain(".Command = _page.ViewModel?.Decide;");
+		System.Text.RegularExpressions.Regex.Matches(text, @"\bReadOnce\(\);").Count.ShouldBe(2); // in Initialize and Attach
+		text.ShouldContain("public void ReadOnce()");
+		text.ShouldNotContain("Track(_");
+		text.ShouldNotContain(".Command = __page.");
 	}
 
 	[Test]
@@ -250,7 +309,7 @@ public sealed class ElementNameBindingTests
 			""");
 		var text = Generated(xaml);
 
-		text.ShouldContain(".Text = (__page.Title?.Text) ?? string.Empty;");
+		text.ShouldContain(".Text = (_page.Title?.Text) ?? string.Empty;");
 	}
 
 	[Test]
@@ -279,7 +338,7 @@ public sealed class ElementNameBindingTests
 		var text = Generated(xaml);
 
 		text.ShouldContain("internal BinaryVibrance.Vysara.Controls.StackPanel Root = null!;");
-		text.ShouldContain(".Tag = __page.Root?.Tag;");
+		text.ShouldContain(".Tag = _page.Root?.Tag;");
 	}
 
 	[Test]

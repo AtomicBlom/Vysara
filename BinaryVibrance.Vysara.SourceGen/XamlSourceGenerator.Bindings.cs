@@ -56,16 +56,20 @@ partial class XamlSourceGenerator
 	}
 
 	// Where a resolved binding goes: on the page, among the page's bindings; in a template, assigned once in the factory
-	// (OneTime), or tracked by the template's helper, one per element it builds (OneWay, TwoWay). `rootExpr` reaches the
-	// template's root in the factory.
+	// (OneTime), or tracked by the template's helper, one per element it builds (OneWay, TwoWay). A OneTime binding from
+	// the page goes to the helper too, which reads it when the element is built and again whenever it joins a live tree
+	// without following it: a row built while the page is still being built (an items control given its items by a
+	// {StaticResource}) finds the elements declared below it unset, and one built before the page's constructor has
+	// finished finds what the constructor sets after InitializeComponent unset, and would keep what it found. `rootExpr`
+	// reaches the template's root in the factory.
 	private static void AddBind(Gen gen, Scope scope, string targetVar, Bind bind, string rootExpr)
 	{
 		if (!scope.IsTemplate)
 			gen.Bindings.Add(bind);
-		else if (!bind.OneWay)
-			scope.Emit(AssignStatement(bind, rootExpr, targetVar, scope.PageExpr));
-		else
+		else if (bind.OneWay || bind.Tracked.Any(static p => p.FromPage))
 			scope.TemplateBindings.Add(bind);
+		else
+			scope.Emit(AssignStatement(bind, rootExpr, targetVar, scope.PageExpr));
 	}
 
 	// A {Binding ElementName=Name, Path=path}: WinUI's way for markup to start at an element of the page, which inside a
@@ -590,12 +594,17 @@ partial class XamlSourceGenerator
 	// template's (`template`) only while its element is in a live tree (IDataTemplateBindings.Attach / Detach). A
 	// template's helper whose paths start at the page too (`pageType`) keeps the page beside the item, and follows the
 	// objects along those paths as it follows the item's, while its element is in a live tree, so a page or view model that
-	// outlives the element holds none of it once it has left.
+	// outlives the element holds none of it once it has left. Its OneTime bindings from the page it reads as it is
+	// initialized and again whenever its element joins a live tree (ReadOnce), and follows nothing for them.
 	private static string BindingsClass(string className, string rootType, List<Bind> binds, bool template, string indent, string? pageType = null)
 	{
 		var sb = new StringBuilder();
 		void Line(string text = "") => sb.AppendLine(text.Length == 0 ? "" : indent + text);
 		var page = pageType is null ? null : "_page";
+		// A template's OneTime bindings, which start at the page (AddBind), are read when the element is built and again
+		// whenever it joins a live tree (ReadOnce), and never followed; every other binding here is followed.
+		var followed = Enumerable.Range(0, binds.Count).Where(i => binds[i].OneWay).ToList();
+		var once = Enumerable.Range(0, binds.Count).Where(i => !binds[i].OneWay).ToList();
 
 		Line(template
 			? $"private sealed class {className} : global::BinaryVibrance.Vysara.Controls.IDataTemplateBindings"
@@ -637,6 +646,8 @@ partial class XamlSourceGenerator
 		if (!template)
 			Line("\t\tSubscribe();");
 		Line("\t\tUpdate();");
+		if (once.Count > 0)
+			Line("\t\tReadOnce();");
 		Line("\t}");
 		Line();
 		if (template)
@@ -645,6 +656,8 @@ partial class XamlSourceGenerator
 			Line("\t{");
 			Line("\t\tSubscribe();");
 			Line("\t\tUpdate();");
+			if (once.Count > 0)
+				Line("\t\tReadOnce();");
 			Line("\t}");
 			Line();
 			Line("\tpublic void Detach() => StopTracking();");
@@ -670,10 +683,19 @@ partial class XamlSourceGenerator
 		}
 		Line("\tpublic void Update()");
 		Line("\t{");
-		for (var i = 0; i < binds.Count; i++)
+		foreach (var i in followed)
 			Line($"\t\tUpdate_{i}();");
 		Line("\t}");
 		Line();
+		if (once.Count > 0)
+		{
+			Line("\tpublic void ReadOnce()");
+			Line("\t{");
+			foreach (var i in once)
+				Line($"\t\tUpdate_{i}();");
+			Line("\t}");
+			Line();
+		}
 
 		// The reverse wire: the control's value into the source; then the source read again and shown, so a source that
 		// refuses or coerces the value (a choice that can't be unselected, a clamp) is shown as it is. The source's own
@@ -698,10 +720,12 @@ partial class XamlSourceGenerator
 		// every object up each path (the owner of each segment after the first). Each owner is read null-conditionally
 		// through its reference-typed parents, so a null intermediate is a null source that Track() skips rather than
 		// throwing.
-		var trackExprs = new List<string> { "_root" };
-		if (page is not null)
+		var trackExprs = new List<string>();
+		if (followed.Count > 0)
+			trackExprs.Add("_root");
+		if (page is not null && followed.Any(i => binds[i].Tracked.Any(static p => p.FromPage)))
 			trackExprs.Add(page);
-		foreach (var b in binds)
+		foreach (var b in followed.Select(i => binds[i]))
 		{
 			foreach (var path in b.Tracked)
 			{
@@ -735,7 +759,7 @@ partial class XamlSourceGenerator
 		// A change to a segment before any path's leaf swaps an object the paths read through, so it rewires (Subscribe)
 		// and refreshes everything; a change to a leaf updates the bindings that read it.
 		var intermediateNames = new HashSet<string>();
-		foreach (var b in binds)
+		foreach (var b in followed.Select(i => binds[i]))
 		{
 			foreach (var path in b.Tracked)
 			{
@@ -744,7 +768,7 @@ partial class XamlSourceGenerator
 			}
 		}
 		var leafUpdates = new Dictionary<string, List<int>>();
-		for (var i = 0; i < binds.Count; i++)
+		foreach (var i in followed)
 		{
 			foreach (var path in binds[i].Tracked)
 			{

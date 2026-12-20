@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	{Binding ElementName=...} from rows built before the page is: an items control given its items by a {StaticResource}
+	builds its rows as it gets its template, while InitializeComponent is still building the page, so an element declared
+	below it isn't there yet, and the page's constructor sets Caption only after InitializeComponent. A second list gets its
+	items from an {x:Bind}, set once the tree is built. Each row reads an element declared below the lists once, the page's
+	caption once, and follows the caption. ElementNameBindingTests runs it.
+-->
+<ContentControl xmlns="https://github.com/AtomicBlom/Vysara/ui"
+				xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+				xmlns:local="using:BinaryVibrance.Vysara.Tests.Sample"
+				x:Class="BinaryVibrance.Vysara.Tests.Sample.ElementNameOrderView"
+				x:Name="Root">
+	<StackPanel>
+		<StackPanel.Resources>
+			<local:OrderRows x:Key="Rows" />
+		</StackPanel.Resources>
+		<ItemsControl x:Name="Early" ItemsSource="{StaticResource Rows}">
+			<ItemsControl.ItemTemplate>
+				<DataTemplate x:DataType="x:String">
+					<StackPanel>
+						<TextBlock Text="{Binding ElementName=Later, Path=Text, Mode=OneTime}" />
+						<TextBlock Text="{Binding ElementName=Root, Path=Caption, Mode=OneTime}" />
+						<TextBlock Text="{Binding ElementName=Root, Path=Caption}" />
+					</StackPanel>
+				</DataTemplate>
+			</ItemsControl.ItemTemplate>
+		</ItemsControl>
+		<ItemsControl x:Name="Deferred" ItemsSource="{x:Bind Rows}">
+			<ItemsControl.ItemTemplate>
+				<DataTemplate x:DataType="x:String">
+					<StackPanel>
+						<TextBlock Text="{Binding ElementName=Later, Path=Text, Mode=OneTime}" />
+						<TextBlock Text="{Binding ElementName=Root, Path=Caption, Mode=OneTime}" />
+						<TextBlock Text="{Binding ElementName=Root, Path=Caption}" />
+					</StackPanel>
+				</DataTemplate>
+			</ItemsControl.ItemTemplate>
+		</ItemsControl>
+		<TextBlock x:Name="Later" Text="later" />
+	</StackPanel>
+</ContentControl>
