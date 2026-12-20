@@ -43,14 +43,27 @@ public sealed class DoubleAnimation : AnimationTimeline<double>
 
 	// With no From the run starts from the target's value, which must be a number. A size left Auto is NaN, and a
 	// MaxWidth is infinite by default; WinUI interpolates from NaN, so the size stays Auto for the whole run and after, and
-	// WPF throws. This throws, as WPF does, so the missing From is found at once.
-	internal override void CheckStart(bool released)
+	// WPF throws. This throws, as WPF does, so the missing From is found at once. Where something gives the property a value
+	// before the run begins, the run starts from that: checked when it is known, as a visual state's setter's is.
+	internal override void CheckStart(bool released, IGivesStarts? startsGiven)
 	{
-		base.CheckStart(released);
-		if (From is null && !double.IsFinite(StartValue))
+		base.CheckStart(released, startsGiven);
+		if (From is not null)
+			return;
+		var start = StartValue;
+		if (startsGiven is not null && startsGiven.Gives(BoundOwner, BoundProperty, out var given))
+		{
+			switch (given)
+			{
+				case float single: start = single; break;
+				case double number: start = number; break;
+				default: return; // not known until the run begins, and checked then
+			}
+		}
+		if (!double.IsFinite(start))
 			throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
 				$"A {nameof(DoubleAnimation)} with no From starts from its target's value, and {TargetProperty?.ToString() ?? "its target"} " +
-				$"{(Target is null ? "" : $"on a {Target.GetType().Name} ")}is {StartValue}{(double.IsNaN(StartValue) ? " (Auto, for a size)" : "")}: give it a From."));
+				$"{(Target is null ? "" : $"on a {Target.GetType().Name} ")}is {start}{(double.IsNaN(start) ? " (Auto, for a size)" : "")}: give it a From."));
 	}
 
 	private protected override bool TryBind(DependencyObject owner, IAnimationTarget target) => DoubleBinding.TryBind(this, owner, target);

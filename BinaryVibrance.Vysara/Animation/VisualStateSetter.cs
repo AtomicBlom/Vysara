@@ -9,7 +9,9 @@ namespace BinaryVibrance.Vysara.Animation;
 /// shows the property's own value again, and <see cref="VisualStateManager"/> applies a state's setters before it begins
 /// the state's storyboard: an animation of a property a setter sets starts from the setter's value when it has no
 /// <c>From</c>, and wins. A setter applied takes its property over from any other storyboard animating it, which then
-/// leaves it alone. With a timed <see cref="VisualTransition"/> the setters wait until the transition has run.
+/// leaves it alone, and from any other setter; in turn, another setter, or an animation begun, takes it over from this
+/// one, and leaving this one's state then leaves the property to it. With a timed <see cref="VisualTransition"/> the
+/// setters wait until the transition has run.
 /// </para>
 /// <para>
 /// The path is walked as the state is entered, as an animation's is as it begins, so a setter reaching through an object

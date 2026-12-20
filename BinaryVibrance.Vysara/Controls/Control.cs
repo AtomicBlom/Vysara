@@ -307,8 +307,12 @@ public abstract class Control : FrameworkElement
 		return _templateRoot;
 	}
 
-	/// <summary>Realize the template (idempotent): build its root, adopt it as the control's single child, and run
-	/// <see cref="OnApplyTemplate"/>. A no-op when already applied or when there is no template.</summary>
+	/// <summary>Realize the template (idempotent): build its root, adopt it as the control's single child, run
+	/// <see cref="OnApplyTemplate"/>, and show the control's common state, Normal or Disabled, as a WinUI control enters its
+	/// states as its template is applied. It is shown without transitions, since a built-in state's storyboard fades in from
+	/// a neighbouring state's look, which would flash on first show. The first change after then has a state to leave, so a
+	/// transition from Normal runs on it as on every later one. A no-op when already applied or when there is no
+	/// template.</summary>
 	internal void ApplyTemplate()
 	{
 		if (_templateRoot is not null || Template is not { } template)
@@ -317,8 +321,7 @@ public abstract class Control : FrameworkElement
 		_templateRootList = [_templateRoot];
 		AdoptChild(_templateRoot);
 		OnApplyTemplate();
-		if (!_isEnabled)
-			GoToCommonState(useTransitions: false);
+		GoToCommonState(useTransitions: false);
 	}
 
 	/// <summary>Hook for a control to grab named parts after its template is realized.</summary>

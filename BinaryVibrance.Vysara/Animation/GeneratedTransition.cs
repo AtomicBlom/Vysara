@@ -8,7 +8,7 @@ namespace BinaryVibrance.Vysara.Animation;
 /// <item>To the state entered: where one of its animations starts (its <c>From</c>, else its <c>To</c>, or a keyframe
 /// animation's first key) or the value one of its setters sets.</item>
 /// <item>Back from the state left: a property one of its animations or setters set, which the state entered doesn't, goes
-/// back to the property's own value.</item>
+/// back to the property's own value; not one another storyboard or setter has since taken over, which keeps it.</item>
 /// </list>
 /// A property the transition's own storyboard animates is left to it, and one the state entered sets takes the state
 /// entered's value rather than going back. Numbers, colours and points are animated, as WinUI's generator animates doubles,
@@ -23,103 +23,160 @@ namespace BinaryVibrance.Vysara.Animation;
 /// duration, so it jumps; Vysara runs every animation, as it does those with no <c>EnableDependentAnimation</c>, so it
 /// animates them all over the generated duration. A number with no value to start from (a size left Auto) jumps.
 /// </para>
+/// <para>
+/// Each group has one of these, which keeps two storyboards and reuses their animations, so a timed transition allocates
+/// nothing once warm: a change builds into the storyboard the group isn't running, since one that cuts a transition short
+/// takes its properties over from the storyboard that transition runs, and an animation that drove a property before is
+/// taken for it again, bound to it already.
+/// </para>
 /// </summary>
-internal static class GeneratedTransition
+internal sealed class GeneratedTransition
 {
 	private enum Kind { None, Number, Color, Point }
 
-	/// <summary>Build the storyboard for <paramref name="transition"/>: from the storyboards the group runs now,
-	/// <paramref name="current"/>, and its setters applied, <paramref name="currentSetters"/>, to the state whose setters
-	/// are <paramref name="entering"/>, whose storyboard's and the transition storyboard's animations will drive
-	/// <paramref name="targets"/>.</summary>
-	public static Storyboard Build(VisualTransition transition, List<Storyboard> current, List<SetterValue> currentSetters,
-		List<Driven> targets, List<SetterValue> entering)
+	private readonly Storyboard _first = new(), _second = new();
+
+	// The animations of the storyboard being built, from the last time it was built, free to be taken again.
+	private readonly List<DoubleAnimation> _numbers = [];
+	private readonly List<ColorAnimation> _colors = [];
+	private readonly List<PointAnimation> _points = [];
+
+	// The storyboard and the transition being built, for Add.
+	private Storyboard _building = null!;
+	private VisualTransition _transition = null!;
+
+	/// <summary>Build the storyboard for <paramref name="transition"/>: from what the group runs now
+	/// (<see cref="VisualStateGroupContext.Active"/>, on <paramref name="ranOn"/>, its clock, or with none) and has applied
+	/// (<see cref="VisualStateGroupContext.Applied"/>), to the state whose setters are
+	/// <see cref="VisualStateGroupContext.Entering"/>, whose storyboard's and the transition storyboard's animations will
+	/// drive the <see cref="VisualStateGroupContext.Targets"/>. Each property the storyboard animates is added to the
+	/// targets as the transition's.</summary>
+	public Storyboard Build(VisualTransition transition, VisualStateGroupContext context, AnimationClock? ranOn)
 	{
-		var generated = new Storyboard();
-		var moved = new List<(DependencyObject Owner, IAnimationTarget Property)>();
-		var duration = transition.GeneratedDuration;
-		var easing = transition.GeneratedEasingFunction;
-
-		// To the state entered: its animations' starts, then its setters' values.
-		foreach (var target in targets)
+		var generated = context.IsActive(_first) ? _second : _first;
+		TakeBack(generated);
+		(_building, _transition) = (generated, transition);
+		var targets = context.Targets;
+		var entering = context.Entering;
+		var currentSetters = context.Applied;
+		try
 		{
-			if (target.OfTransition || ByTransition(targets, target.Owner, target.Property) || Moved(moved, target.Owner, target.Property))
-				continue;
-			if (ToStart(target.Animation, Find(entering, target.Owner, target.Property), target.Owner, target.Property) is { } animation)
-				Add(animation, target.Owner, target.Property);
-		}
-		foreach (var setter in entering)
-		{
-			var (owner, property) = (setter.Binding.Owner, setter.Binding.Property);
-			if (!ByTransition(targets, owner, property) && !Moved(moved, owner, property) && ToValue(setter.Value, owner, property) is { } animation)
-				Add(animation, owner, property);
-		}
-
-		// Back from the state left: what its animations and setters set that nothing above sets. A property one of its setters
-		// sets goes back as the setter's, as WinUI's does.
-		foreach (var storyboard in current)
-		{
-			foreach (var child in storyboard.Children)
+			// To the state entered: its animations' starts, then its setters' values.
+			for (int i = 0, count = targets.Count; i < count; i++)
 			{
-				if (child is AnimationTimeline { BoundOwner: { } owner, BoundProperty: { } property } anim
-					&& !SetHere(targets, entering, owner, property) && Find(currentSetters, owner, property) is null && !Moved(moved, owner, property)
-					&& Back(KindOf(anim), owner, property) is { } animation)
-					Add(animation, owner, property);
+				var target = targets[i];
+				if (!target.OfTransition && !ByTransition(targets, target.Owner, target.Property))
+					ToStart(target.Animation, Find(entering, target.Owner, target.Property), target.Owner, target.Property, targets);
+			}
+			foreach (var setter in entering)
+			{
+				var (owner, property) = (setter.Binding.Owner, setter.Binding.Property);
+				if (!ByTransition(targets, owner, property))
+					ToValue(setter.Value, owner, property, targets);
+			}
+
+			// Back from the state left: what its animations and setters set that nothing above sets, and that they still hold,
+			// as no other setter or animation has taken it over since. A property one of its setters sets goes back as the
+			// setter's, as WinUI's does.
+			var current = context.Active;
+			for (var s = 0; s < current.Count; s++)
+			{
+				var children = current[s].Children;
+				for (var c = 0; c < children.Count; c++)
+				{
+					if (children[c] is AnimationTimeline { BoundOwner: { } owner, BoundProperty: { } property } anim
+						&& (ranOn is null || ranOn.Drives(current[s], c))
+						&& !SetHere(targets, entering, owner, property) && Find(currentSetters, owner, property) is null)
+						Back(KindOf(anim), owner, property, targets);
+				}
+			}
+			foreach (var setter in currentSetters)
+			{
+				var (owner, property) = (setter.Binding.Owner, setter.Binding.Property);
+				if ((context.AppliedOn is not { } appliedOn || appliedOn.Holds(setter.Binding)) && !SetHere(targets, entering, owner, property))
+					Back(KindOf(property), owner, property, targets);
+			}
+			return generated;
+		}
+		finally
+		{
+			(_building, _transition) = (null!, null!);
+		}
+	}
+
+	// Free the animations of a storyboard built before, which has stopped, for this build to take again.
+	private void TakeBack(Storyboard storyboard)
+	{
+		var children = storyboard.Children;
+		for (var i = 0; i < children.Count; i++)
+		{
+			switch (children[i])
+			{
+				case DoubleAnimation d: _numbers.Add(d); break;
+				case ColorAnimation c: _colors.Add(c); break;
+				case PointAnimation p: _points.Add(p); break;
 			}
 		}
-		foreach (var setter in currentSetters)
-		{
-			var (owner, property) = (setter.Binding.Owner, setter.Binding.Property);
-			if (!SetHere(targets, entering, owner, property) && !Moved(moved, owner, property) && Back(KindOf(property), owner, property) is { } animation)
-				Add(animation, owner, property);
-		}
-		return generated;
-
-		void Add(AnimationTimeline animation, DependencyObject owner, IAnimationTarget property)
-		{
-			animation.Duration = duration;
-			animation.Target = owner;
-			animation.TargetProperty = (DependencyProperty)property;
-			switch (animation)
-			{
-				case DoubleAnimation d: d.EasingFunction = easing; break;
-				case ColorAnimation c: c.EasingFunction = easing; break;
-				case PointAnimation p: p.EasingFunction = easing; break;
-			}
-			generated.Children.Add(animation);
-			moved.Add((owner, property));
-		}
+		children.Clear();
 	}
 
 	// To where an animation of the state entered starts: its From, else the value a setter of the state sets there, else its
 	// To; a keyframe animation's first key, as WinUI's takes it. Nothing for an object animation.
-	private static AnimationTimeline? ToStart(AnimationTimeline anim, SetterValue? setter, DependencyObject owner, IAnimationTarget property) => anim switch
+	private void ToStart(AnimationTimeline anim, SetterValue? setter, DependencyObject owner, IAnimationTarget property, List<Driven> targets)
 	{
-		DoubleAnimation d when (d.From ?? Number(setter?.Value) ?? d.To) is { } to => ToNumber(to, owner, property),
-		DoubleAnimationUsingKeyFrames { KeyFrames.Count: > 0 } k => ToNumber(k.KeyFrames[0].Value, owner, property),
-		ColorAnimation c when (c.From ?? setter?.Value as HdrColor? ?? c.To) is { } color && Animatable(property) => new ColorAnimation { To = color },
-		PointAnimation p when (p.From ?? setter?.Value as Point? ?? p.To) is { } point && Animatable(property) => new PointAnimation { To = point },
-		_ => null,
-	};
+		switch (anim)
+		{
+			case DoubleAnimation d when (d.From ?? Number(setter?.Value) ?? d.To) is { } to:
+				ToNumber(to, owner, property, targets);
+				break;
+			case DoubleAnimationUsingKeyFrames { KeyFrames.Count: > 0 } k:
+				ToNumber(k.KeyFrames[0].Value, owner, property, targets);
+				break;
+			case ColorAnimation c when (c.From ?? setter?.Value as HdrColor? ?? c.To) is { } color:
+				ToColor(color, owner, property, targets);
+				break;
+			case PointAnimation p when (p.From ?? setter?.Value as Point? ?? p.To) is { } point:
+				ToPoint(point, owner, property, targets);
+				break;
+		}
+	}
 
 	// To a setter's value, for a number, a colour or a point.
-	private static AnimationTimeline? ToValue(object? value, DependencyObject owner, IAnimationTarget property) => value switch
+	private void ToValue(object? value, DependencyObject owner, IAnimationTarget property, List<Driven> targets)
 	{
-		float or double => ToNumber(Number(value)!.Value, owner, property),
-		HdrColor color when Animatable(property) => new ColorAnimation { To = color },
-		Point point when Animatable(property) => new PointAnimation { To = point },
-		_ => null,
-	};
+		switch (value)
+		{
+			case float or double:
+				ToNumber(Number(value)!.Value, owner, property, targets);
+				break;
+			case HdrColor color:
+				ToColor(color, owner, property, targets);
+				break;
+			case Point point:
+				ToPoint(point, owner, property, targets);
+				break;
+		}
+	}
 
 	// Back to the property's own value, what it shows once nothing animates it, for a number, a colour or a point.
-	private static AnimationTimeline? Back(Kind kind, DependencyObject owner, IAnimationTarget property) => kind switch
+	private void Back(Kind kind, DependencyObject owner, IAnimationTarget property, List<Driven> targets)
 	{
-		Kind.Number when property is IAnimationTarget<float> single => ToNumber(single.ReadUnanimated(owner), owner, property),
-		Kind.Number when property is IAnimationTarget<double> number => ToNumber(number.ReadUnanimated(owner), owner, property),
-		Kind.Color when property is IAnimationTarget<HdrColor> color && Animatable(property) => new ColorAnimation { To = color.ReadUnanimated(owner) },
-		Kind.Point when property is IAnimationTarget<Point> point && Animatable(property) => new PointAnimation { To = point.ReadUnanimated(owner) },
-		_ => null,
-	};
+		switch (kind)
+		{
+			case Kind.Number when property is IAnimationTarget<float> single:
+				ToNumber(single.ReadUnanimated(owner), owner, property, targets);
+				break;
+			case Kind.Number when property is IAnimationTarget<double> number:
+				ToNumber(number.ReadUnanimated(owner), owner, property, targets);
+				break;
+			case Kind.Color when property is IAnimationTarget<HdrColor> color:
+				ToColor(color.ReadUnanimated(owner), owner, property, targets);
+				break;
+			case Kind.Point when property is IAnimationTarget<Point> point:
+				ToPoint(point.ReadUnanimated(owner), owner, property, targets);
+				break;
+		}
+	}
 
 	// What an animation of the state left animates, as WinUI's generator takes it from the animation's type.
 	private static Kind KindOf(AnimationTimeline anim) => anim switch
@@ -141,7 +198,7 @@ internal static class GeneratedTransition
 
 	// An animation of a number to `to`. One with no number to start from (a size left Auto) jumps there, since an
 	// animation from Auto can't begin; nothing goes to Auto, which can't be animated to.
-	private static DoubleAnimation? ToNumber(double to, DependencyObject owner, IAnimationTarget property)
+	private void ToNumber(double to, DependencyObject owner, IAnimationTarget property, List<Driven> targets)
 	{
 		double now;
 		if (property is IAnimationTarget<float> single)
@@ -149,10 +206,74 @@ internal static class GeneratedTransition
 		else if (property is IAnimationTarget<double> number)
 			now = number.Read(owner);
 		else
-			return null;
+			return;
 		if (!Animatable(property) || !double.IsFinite(to))
-			return null;
-		return double.IsFinite(now) ? new DoubleAnimation { To = to } : new DoubleAnimation { From = to, To = to };
+			return;
+		var animation = Take(_numbers, owner, property);
+		animation.From = double.IsFinite(now) ? null : to;
+		animation.To = to;
+		animation.EasingFunction = _transition.GeneratedEasingFunction;
+		Add(animation, owner, property, targets);
+	}
+
+	private void ToColor(HdrColor to, DependencyObject owner, IAnimationTarget property, List<Driven> targets)
+	{
+		if (!Animatable(property))
+			return;
+		var animation = Take(_colors, owner, property);
+		animation.From = null;
+		animation.To = to;
+		animation.EasingFunction = _transition.GeneratedEasingFunction;
+		Add(animation, owner, property, targets);
+	}
+
+	private void ToPoint(Point to, DependencyObject owner, IAnimationTarget property, List<Driven> targets)
+	{
+		if (!Animatable(property))
+			return;
+		var animation = Take(_points, owner, property);
+		animation.From = null;
+		animation.To = to;
+		animation.EasingFunction = _transition.GeneratedEasingFunction;
+		Add(animation, owner, property, targets);
+	}
+
+	// A free animation for the property: one that drove it before, bound to it already, else another, or a new one, pointed
+	// at it.
+	private static T Take<T>(List<T> free, DependencyObject owner, IAnimationTarget property) where T : AnimationTimeline, new()
+	{
+		var at = free.Count - 1;
+		for (var i = 0; i < free.Count; i++)
+		{
+			if (ReferenceEquals(free[i].BoundOwner, owner) && ReferenceEquals(free[i].BoundProperty, property))
+			{
+				at = i;
+				break;
+			}
+		}
+		T animation;
+		if (at < 0)
+			animation = new T();
+		else
+		{
+			animation = free[at];
+			free[at] = free[^1];
+			free.RemoveAt(free.Count - 1);
+		}
+		if (!ReferenceEquals(animation.Target, owner) || animation.BoundProperty is null || !ReferenceEquals(animation.BoundProperty, property))
+		{
+			animation.Target = owner;
+			animation.TargetProperty = (DependencyProperty)property;
+		}
+		return animation;
+	}
+
+	// Into the storyboard being built, over the generated duration; its property becomes one of the transition's targets.
+	private void Add(AnimationTimeline animation, DependencyObject owner, IAnimationTarget property, List<Driven> targets)
+	{
+		animation.Duration = _transition.GeneratedDuration;
+		_building.Children.Add(animation);
+		targets.Add(new Driven(owner, property, animation, OfTransition: true));
 	}
 
 	private static double? Number(object? value) => value switch
@@ -164,7 +285,7 @@ internal static class GeneratedTransition
 
 	private static bool Animatable(IAnimationTarget property) => property is DependencyProperty { IsAnimatable: true };
 
-	// Whether the transition's own storyboard animates the property.
+	// Whether the transition animates the property: its own storyboard, or the one being built.
 	private static bool ByTransition(List<Driven> targets, DependencyObject owner, IAnimationTarget property)
 	{
 		foreach (var target in targets)
@@ -194,15 +315,5 @@ internal static class GeneratedTransition
 				return setter;
 		}
 		return null;
-	}
-
-	private static bool Moved(List<(DependencyObject Owner, IAnimationTarget Property)> moved, DependencyObject owner, IAnimationTarget property)
-	{
-		foreach (var (o, p) in moved)
-		{
-			if (ReferenceEquals(o, owner) && ReferenceEquals(p, property))
-				return true;
-		}
-		return false;
 	}
 }

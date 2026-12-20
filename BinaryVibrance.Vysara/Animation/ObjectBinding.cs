@@ -27,6 +27,10 @@ internal abstract class ObjectBinding
 	/// was none.</summary>
 	public abstract void RestoreAnimated();
 
+	/// <summary>Forget what <see cref="SaveAnimated"/> recorded, once the state has been entered and nothing is to be put
+	/// back.</summary>
+	public abstract void DiscardSaved();
+
 	/// <summary>Whether the property can hold <paramref name="value"/>: one of its type, or null where it takes null.</summary>
 	public abstract bool Accepts(object? value);
 
@@ -67,6 +71,8 @@ internal sealed class ObjectBinding<T>(DependencyObject owner, IAnimationTarget<
 			target.Release(owner);
 		_saved = default!; // hold no brush or other object past the restore
 	}
+
+	public override void DiscardSaved() => _saved = default!; // nor past a change that went ahead
 
 	public override bool Accepts(object? value) => value is T || (value is null && default(T) is null);
 

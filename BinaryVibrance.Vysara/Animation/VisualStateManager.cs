@@ -44,12 +44,14 @@ public static class VisualStateManager
 	/// As WinUI's <c>ChangeVisualState</c> does, with no transition, or one that takes no time, the state's setters are
 	/// applied, where an animation writes, and then its storyboard begins, so an animation with no <c>From</c> starts from
 	/// a setter's value and an animation of a property a setter sets wins. A setter applied takes its property over from
-	/// any other storyboard animating it. Then the state left is left: its storyboards stop, releasing what they hold, and
-	/// its setters are released, except a property the state entered sets too, by setter or animation, which never shows
-	/// its own value in between. So an animation of the state entered with no <c>From</c> and no setter of its own starts
-	/// from the value the state left shows. A state that can't be entered (a setter that can't be set, or a storyboard that
-	/// can't begin: one reaching a sealed built-in brush, or starting from a size left Auto) throws before anything
-	/// changes, and the group stays in the state it was in, still applied.
+	/// any other storyboard animating it, and from any other setter, as an animation begun takes it over from a setter. Then
+	/// the state left is left: its storyboards stop, releasing what they hold, and its setters are released, except a
+	/// property the state entered sets too, by setter or animation, which never shows its own value in between, and one
+	/// another group's setter or storyboard has taken over since, which is left to it. So an animation of the state entered
+	/// with no <c>From</c> and no setter of its own starts from the value the state left shows. A state that can't be
+	/// entered (a setter that can't be set, or a storyboard that can't begin: one reaching a sealed built-in brush, or
+	/// starting from a size left Auto) throws before anything changes, and the group stays in the state it was in, still
+	/// applied; through a transition too, whose storyboards are checked with the state's before any begins.
 	/// </para>
 	/// <para>
 	/// With <paramref name="useTransitions"/> and a clock, the group's <see cref="VisualTransition"/> that best matches the
@@ -130,8 +132,9 @@ public static class VisualStateManager
 					Stop(storyboard, group.CurrentClock, keep: null);
 				context.Active.Clear();
 				foreach (var setter in context.Applied)
-					setter.Binding.Release();
+					Release(setter, context.AppliedOn);
 				context.Applied.Clear();
+				context.AppliedOn = null;
 			}
 			group.CurrentState = null;
 			group.CurrentClock = null;
@@ -192,7 +195,9 @@ public static class VisualStateManager
 
 	// Enter `target` with no transition, or with one that takes no time, as WinUI's ChangeVisualState does: the transition's
 	// storyboard begins, then the state's setters are applied and its storyboard begins, each showing its first frame at
-	// once. A storyboard that can't begin puts back what the setters wrote, and changes nothing.
+	// once. A storyboard that can't begin puts back what the setters wrote, and changes nothing. The transition's storyboard
+	// takes over what it animates as it begins, which nothing can put back, so the state's is checked before it, as it will
+	// begin: an animation with no From starts from the value a setter of the state gives it, or the transition's storyboard.
 	private static void ChangeAtOnce(VisualStateGroup group, VisualState target, VisualTransition? transition, AnimationClock? clock, bool useTransitions)
 	{
 		var context = group.Context;
@@ -204,7 +209,22 @@ public static class VisualStateManager
 
 		if (own is not null)
 		{
-			clock!.BeginShowingFirstFrame(own);
+			try
+			{
+				if (next is not null)
+				{
+					AddTargets(own, ofTransition: true, context.Targets);
+					clock!.Check(next, startsGiven: context);
+					context.Targets.Clear();
+				}
+				clock!.BeginShowingFirstFrame(own);
+			}
+			catch
+			{
+				context.Targets.Clear();
+				context.Entering.Clear();
+				throw;
+			}
 			context.Beginning.Add(own);
 		}
 		Apply(context.Entering, save: true);
@@ -230,10 +250,13 @@ public static class VisualStateManager
 			context.Beginning.Clear();
 			throw;
 		}
+		foreach (var setter in context.Entering)
+			setter.Binding.DiscardSaved();
 		TakeOver(context.Entering, next, clock);
 
 		Leave(group, context, clock);
 		(context.Applied, context.Entering) = (context.Entering, context.Applied);
+		context.AppliedOn = clock;
 		context.Entering.Clear();
 		(context.Active, context.Beginning) = (context.Beginning, context.Active);
 		context.Beginning.Clear();
@@ -243,8 +266,11 @@ public static class VisualStateManager
 
 	// Enter `target` through a transition that takes time: its storyboard, and one generated from what the group shows now
 	// to what the state entered will (GeneratedTransition), begin now, and the state's setters and storyboard once they have
-	// run (FinishTransition). A path of the state's storyboard or the transition's that can't be walked throws before
-	// anything changes, as one of the generated storyboard that can't begin does.
+	// run (FinishTransition). Every storyboard is checked before any begins, since each takes over what it animates as it
+	// begins, which nothing can put back: the transition's two from what their properties show now, which neither changes
+	// for the other as they animate none in common, and the state's as it will begin, from what the transition and the
+	// state's setters give it. So one that can't begin throws before anything changes, and little is left to throw as the
+	// transition finishes.
 	private static void ChangeThrough(VisualStateGroup group, VisualState target, VisualTransition transition, AnimationClock clock)
 	{
 		var context = group.Context;
@@ -253,38 +279,34 @@ public static class VisualStateManager
 		var own = transition.Storyboard;
 		context.Beginning.Clear();
 		context.Targets.Clear();
+		Storyboard generated;
 		try
 		{
 			AddTargets(next, ofTransition: false, context.Targets);
 			AddTargets(own, ofTransition: true, context.Targets);
-		}
-		catch
-		{
-			context.Targets.Clear();
-			context.Entering.Clear();
-			throw;
-		}
-		var generated = GeneratedTransition.Build(transition, context.Active, context.Applied, context.Targets, context.Entering);
-
-		if (own is not null)
-		{
-			clock.BeginShowingFirstFrame(own);
-			context.Beginning.Add(own);
-		}
-		try
-		{
-			clock.BeginShowingFirstFrame(generated);
-		}
-		catch
-		{
+			generated = context.Generated.Build(transition, context, group.CurrentClock);
+			if (next is not null)
+				clock.Check(next, startsGiven: context);
 			if (own is not null)
+				clock.Check(own, startsGiven: null);
+			clock.Check(generated, startsGiven: null);
+			if (own is not null)
+			{
+				clock.BeginShowingFirstFrame(own);
+				context.Beginning.Add(own);
+			}
+			clock.BeginShowingFirstFrame(generated);
+			context.Beginning.Add(generated);
+		}
+		catch
+		{
+			if (own is not null && context.IsBeginning(own))
 				clock.Stop(own);
 			context.Beginning.Clear();
 			context.Targets.Clear();
 			context.Entering.Clear();
 			throw;
 		}
-		context.Beginning.Add(generated);
 
 		// The state left's setters stay where the transition, or the state entered, sets their properties; the state entered's
 		// wait for the transition.
@@ -294,7 +316,8 @@ public static class VisualStateManager
 		context.Targets.Clear();
 		(context.Active, context.Beginning) = (context.Beginning, context.Active);
 		context.Beginning.Clear();
-		var run = new VisualTransitionRun(group, target, own, generated, transition.GeneratedDuration.TotalSeconds, clock);
+		var run = context.Run ??= new VisualTransitionRun(group);
+		run.Start(target, own, generated, transition.GeneratedDuration.TotalSeconds, clock);
 		context.Transition = run;
 		clock.AddTransition(run);
 		group.CurrentState = target;
@@ -305,9 +328,10 @@ public static class VisualStateManager
 	/// Enter the state a timed transition was going to, now that it has run, as WinUI's <c>FinishVisualTransition</c> does:
 	/// the state's setters are applied, its storyboard begins, at its first frame or with <paramref name="skipToFill"/> at its
 	/// end, and then the transition's storyboards stop, releasing what neither took over. Nothing, for a transition another
-	/// change has cut short. A storyboard that can't begin now throws, from the frame that finishes the transition, with the
-	/// state entered without it and the transition's storyboards stopped all the same; the checks
-	/// <see cref="GoToState"/> makes as the transition starts leave little that can.
+	/// change has cut short. The setters' paths are walked again, so one that reaches through an object replaced while the
+	/// transition ran sets the one there now. A setter that can't be set now, or a storyboard that can't begin, throws, from
+	/// the frame that finishes the transition, with the state entered without it and the transition's storyboards stopped all
+	/// the same; the checks <see cref="GoToState"/> makes as the transition starts leave little that can.
 	/// </summary>
 	internal static void FinishTransition(VisualTransitionRun run, bool skipToFill)
 	{
@@ -319,13 +343,16 @@ public static class VisualStateManager
 		var clock = run.Clock;
 		clock.RemoveTransition(run);
 
-		Apply(context.Pending, save: false);
-		(context.Applied, context.Pending) = (context.Pending, context.Applied);
-		context.Pending.Clear();
 		context.Beginning.Clear();
 		var next = run.State.Storyboard;
+		var resolved = false;
 		try
 		{
+			Resolve(run.State, context.Pending);
+			resolved = true;
+			Apply(context.Pending, save: false);
+			(context.Applied, context.Pending) = (context.Pending, context.Applied);
+			context.AppliedOn = clock;
 			if (next is not null)
 			{
 				if (skipToFill)
@@ -337,6 +364,15 @@ public static class VisualStateManager
 		}
 		finally
 		{
+			if (!resolved)
+			{
+				// Entered without its setters, the state keeps none of the state left's either.
+				for (var i = context.Applied.Count - 1; i >= 0; i--)
+					Release(context.Applied[i], context.AppliedOn);
+				context.Applied.Clear();
+				context.AppliedOn = null;
+			}
+			context.Pending.Clear();
 			TakeOver(context.Applied, next, clock);
 			foreach (var storyboard in context.Active)
 			{
@@ -420,9 +456,10 @@ public static class VisualStateManager
 	// Leave the state before, once the state entered has begun: a timed transition still under way is cut short, its setters
 	// never applied; each storyboard the group ran that isn't beginning again stops; and each setter applied is released,
 	// except where the state entered sets its property too, by a setter, or an animation of a storyboard begun or still to
-	// begin, as WinUI's SelectExistingPropertySettersToRemove keeps them. A setter kept stays applied, among those a timed
-	// transition keeps. On the clock the state entered began on, its animations and setters have taken over what they
-	// share; elsewhere, or for a state shown with no clock, what the state entered sets is kept.
+	// begin, as WinUI's SelectExistingPropertySettersToRemove keeps them, and except where another setter or an animation
+	// has taken its property over since. A setter kept stays applied, among those a timed transition keeps. On the clock the
+	// state entered began on, its animations and setters have taken over what they share; elsewhere, or for a state shown
+	// with no clock, what the state entered sets is kept.
 	private static void Leave(VisualStateGroup group, VisualStateGroupContext context, AnimationClock? clock)
 	{
 		CutShort(context);
@@ -439,9 +476,19 @@ public static class VisualStateManager
 			var binding = applied[i].Binding;
 			if (context.Keeps(binding.Owner, binding.Property))
 				continue;
-			binding.Release();
+			Release(applied[i], context.AppliedOn);
 			applied.RemoveAt(i);
 		}
+	}
+
+	// Release a setter of a state left: through the clock it was applied on, which leaves alone a property another setter or
+	// an animation has taken over since; applied with no clock, at once.
+	private static void Release(SetterValue setter, AnimationClock? appliedOn)
+	{
+		if (appliedOn is null)
+			setter.Binding.Release();
+		else
+			appliedOn.ReleaseSetter(setter.Binding);
 	}
 
 	// Drop a timed transition under way without finishing it: its storyboards are stopped as the group's, and its setters,

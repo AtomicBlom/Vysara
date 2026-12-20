@@ -1,6 +1,7 @@
 using System.Numerics;
 using BinaryVibrance.Vysara.Animation;
 using BinaryVibrance.Vysara.Controls;
+using BinaryVibrance.Vysara.Extensions;
 using BinaryVibrance.Vysara.Media;
 
 namespace BinaryVibrance.Vysara.Tests;
@@ -216,6 +217,45 @@ public sealed class VisualTransitionTests
 		control.Opacity.ShouldBe(0.5f, Tolerance);
 		control.Visibility.ShouldBe(Visibility.Visible);
 		VisualStateManager.GoToState(control, "Plain", useTransitions).ShouldBeTrue();
+		control.Opacity.ShouldBe(1f);
+	}
+
+	/// <summary>
+	/// A property another group's setter or storyboard has taken over since this group's state set it, by setter or
+	/// storyboard, is the other group's: leaving the state neither releases it nor, through a timed transition, animates it
+	/// back. It goes back when the other group leaves its state.
+	/// </summary>
+	[Test]
+	[Arguments(false, false, false)]
+	[Arguments(false, false, true)]
+	[Arguments(false, true, false)]
+	[Arguments(false, true, true)]
+	[Arguments(true, false, false)]
+	[Arguments(true, false, true)]
+	[Arguments(true, true, false)]
+	[Arguments(true, true, true)]
+	public void Leaving_a_state_leaves_alone_what_another_group_has_taken_over_since(bool useTransitions, bool lowBySetter, bool markedBySetter)
+	{
+		var (host, control, group) = Rig();
+		group.States.Add(State("Plain"));
+		group.States.Add(lowBySetter ? State("Low", null, OpacitySetter(control, 0.2f)) : State("Low", Fade(control, to: 0.2, seconds: 0)));
+		group.Transitions.Add(Transition(null, null, 1));
+		var marking = new VisualStateGroup { Name = "Marking" };
+		marking.States.Add(State("Unmarked"));
+		marking.States.Add(markedBySetter ? State("Marked", null, OpacitySetter(control, 0.8f)) : State("Marked", Fade(control, to: 0.8, seconds: 0)));
+		VisualStateManager.GetVisualStateGroups(control).Add(marking);
+		VisualStateManager.GoToState(control, "Low", useTransitions: false).ShouldBeTrue();
+		VisualStateManager.GoToState(control, "Marked", useTransitions: false).ShouldBeTrue();
+		control.Opacity.ShouldBe(0.8f, Tolerance);
+
+		VisualStateManager.GoToState(control, "Plain", useTransitions).ShouldBeTrue();
+		control.Opacity.ShouldBe(0.8f, Tolerance);
+		host.Tick(0.5, 0f, Surface);
+		control.Opacity.ShouldBe(0.8f, Tolerance);
+		host.Tick(1, 0f, Surface);
+		control.Opacity.ShouldBe(0.8f, Tolerance);
+
+		VisualStateManager.GoToState(control, "Unmarked", useTransitions: false).ShouldBeTrue();
 		control.Opacity.ShouldBe(1f);
 	}
 
@@ -500,6 +540,274 @@ public sealed class VisualTransitionTests
 		VisualStateManager.GoToState(control, "Calm", useTransitions: true).ShouldBeTrue();
 		control.Opacity.ShouldBe(1f);
 		control.Visibility.ShouldBe(Visibility.Visible);
+	}
+
+	/// <summary>A state that can't be entered through a transition throws before anything changes, as one entered without
+	/// does: the transition's storyboard, which animates what the state the group is in holds, never begins, so that state
+	/// is still applied. Its storyboard is checked as the transition starts, before what it runs is begun, so one that waits
+	/// for a timed transition throws then, not from the frame the transition ends in. Here an animation by 10 of a MaxWidth
+	/// left infinite, with no From and no To, which nothing the transition generates gives a start.</summary>
+	[Test]
+	[Arguments(0d)]
+	[Arguments(1d)]
+	public void A_state_that_cannot_be_entered_through_a_transition_changes_nothing(double seconds)
+	{
+		var (host, control, group) = Rig();
+		group.States.Add(State("Plain"));
+		group.States.Add(State("Half", Fade(control, to: 0.5, seconds: 0)));
+		var broken = new Storyboard
+		{
+			Children = { new DoubleAnimation { By = 10, Duration = TimeSpan.FromSeconds(1), Target = control, TargetProperty = FrameworkElement.MaxWidthProperty } },
+		};
+		group.States.Add(State("Broken", broken, OpacitySetter(control, 0.2f)));
+		group.Transitions.Add(Transition(null, "Broken", seconds, Fade(control, to: 0.9, seconds: 0)));
+		VisualStateManager.GoToState(control, "Half", useTransitions: false).ShouldBeTrue();
+
+		Should.Throw<InvalidOperationException>(() => VisualStateManager.GoToState(control, "Broken", useTransitions: true));
+
+		group.CurrentState!.Name.ShouldBe("Half");
+		control.Opacity.ShouldBe(0.5f, Tolerance);
+		host.Tick(2, 0f, Surface);
+		control.Opacity.ShouldBe(0.5f, Tolerance);
+		host.Clock.HasActiveClocks.ShouldBeFalse();
+		VisualStateManager.GoToState(control, "Plain", useTransitions: false).ShouldBeTrue();
+		control.Opacity.ShouldBe(1f);
+	}
+
+	/// <summary>As above, for a value the state's storyboard names that its property refuses (an outline's thickness of -1),
+	/// which the storyboard generated for the transition would start the property toward.</summary>
+	[Test]
+	public void A_state_whose_storyboard_names_a_value_its_property_refuses_throws_as_the_transition_starts()
+	{
+		var (host, control, group) = Rig();
+		var text = new TextBlock { Text = "x" };
+		control.Content = text;
+		group.States.Add(State("Half", Fade(control, to: 0.5, seconds: 0)));
+		group.States.Add(State("Outlined", new Storyboard
+		{
+			Children =
+			{
+				new DoubleAnimation { From = -1, To = 0.1, Duration = TimeSpan.FromSeconds(1), Target = text, TargetProperty = TextEffects.OutlineThicknessProperty },
+			},
+		}));
+		group.Transitions.Add(Transition(null, null, 1, Fade(control, to: 0.9, seconds: 1)));
+		VisualStateManager.GoToState(control, "Half", useTransitions: false).ShouldBeTrue();
+
+		Should.Throw<ArgumentOutOfRangeException>(() => VisualStateManager.GoToState(control, "Outlined", useTransitions: true));
+
+		group.CurrentState!.Name.ShouldBe("Half");
+		control.Opacity.ShouldBe(0.5f, Tolerance);
+		host.Tick(2, 0f, Surface);
+		control.Opacity.ShouldBe(0.5f, Tolerance);
+	}
+
+	/// <summary>The check made before a transition begins starts an animation with no From where the state's setter puts its
+	/// property, as the animation will start: a MaxWidth left infinite, which a setter of the state sets first, animates
+	/// from there.</summary>
+	[Test]
+	[Arguments(0d)]
+	[Arguments(1d)]
+	public void A_state_checked_before_a_transition_begins_starts_from_what_its_setters_set(double seconds)
+	{
+		var (host, control, group) = Rig();
+		var widen = new Storyboard
+		{
+			Children = { new DoubleAnimation { To = 80, Duration = TimeSpan.FromSeconds(1), Target = control, TargetProperty = FrameworkElement.MaxWidthProperty } },
+		};
+		group.States.Add(State("Plain"));
+		group.States.Add(State("Wide", widen, Setter(control, 40f, FrameworkElement.MaxWidthProperty)));
+		group.Transitions.Add(Transition(null, null, seconds, Fade(control, to: 0.9, seconds: 0)));
+		VisualStateManager.GoToState(control, "Plain", useTransitions: false).ShouldBeTrue();
+
+		VisualStateManager.GoToState(control, "Wide", useTransitions: true).ShouldBeTrue();
+		host.Tick(seconds, 0f, Surface);
+		control.MaxWidth.ShouldBe(40f, Tolerance);
+		host.Tick(0.5, 0f, Surface);
+		control.MaxWidth.ShouldBe(60f, Tolerance);
+	}
+
+	/// <summary>A transition ending applies the setters of the state it goes to, whose property-changed callbacks may change
+	/// another control's state in the same frame, cutting short a transition under way on the same clock or starting one;
+	/// the frame goes on.</summary>
+	[Test]
+	public void A_transition_ending_may_change_another_controls_state_in_the_same_frame()
+	{
+		var host = new UIHost();
+		var panel = new StackPanel();
+		host.CreateRoot(UILayer.Default).Root.Content = panel;
+		var other = new ContentControl { Width = 10, Height = 10 };
+		var trigger = new Trigger { Width = 10, Height = 10 };
+		panel.Children.Add(other);
+		panel.Children.Add(trigger);
+		host.Tick(0, 0f, Surface);
+		var dimming = new VisualStateGroup { Name = "Dimming" };
+		dimming.States.Add(State("Bright"));
+		dimming.States.Add(State("Dim", null, OpacitySetter(other, 0.5f)));
+		dimming.Transitions.Add(Transition(null, null, 5));
+		VisualStateManager.GetVisualStateGroups(other).Add(dimming);
+		var firing = new VisualStateGroup { Name = "Firing" };
+		firing.States.Add(State("Idle"));
+		firing.States.Add(State("Fired", null, Setter(trigger, 1, Trigger.FiredProperty)));
+		firing.Transitions.Add(Transition(null, null, 0.5));
+		VisualStateManager.GetVisualStateGroups(trigger).Add(firing);
+		VisualStateManager.GoToState(other, "Bright", useTransitions: false).ShouldBeTrue();
+		VisualStateManager.GoToState(trigger, "Idle", useTransitions: false).ShouldBeTrue();
+		VisualStateManager.GoToState(other, "Dim", useTransitions: true).ShouldBeTrue();
+		VisualStateManager.GoToState(trigger, "Fired", useTransitions: true).ShouldBeTrue();
+		trigger.OnFired = () => VisualStateManager.GoToState(other, "Bright", useTransitions: false);
+
+		host.Tick(0.6, 0f, Surface);
+
+		dimming.CurrentState!.Name.ShouldBe("Bright");
+		other.Opacity.ShouldBe(1f);
+		host.Tick(5, 0f, Surface);
+		other.Opacity.ShouldBe(1f);
+		host.Clock.HasActiveClocks.ShouldBeFalse();
+	}
+
+	private sealed class Trigger : ContentControl
+	{
+		public static readonly DependencyProperty<Trigger, int> FiredProperty = DependencyProperty.Register("Fired",
+			new PropertyMetadata<Trigger, int> { PropertyChanged = static (trigger, _, _) => trigger.OnFired?.Invoke() });
+
+		public Action? OnFired { get; set; }
+	}
+
+	/// <summary>A transition's setters are bound as it ends, not as it starts, so one reaching through an object replaced
+	/// while the transition ran sets the object there then: here the background brush, whose colour a setter sets.</summary>
+	[Test]
+	public void A_timed_transition_applies_its_setters_where_their_paths_reach_as_it_ends()
+	{
+		var (host, control, group) = Rig();
+		var first = (SolidColorBrush)control.Background!;
+		group.States.Add(State("Calm"));
+		group.States.Add(State("Tinted", null, Setter(control, Blue, Control.BackgroundProperty, SolidColorBrush.ColorProperty)));
+		group.Transitions.Add(Transition(null, null, 1));
+		VisualStateManager.GoToState(control, "Calm", useTransitions: false).ShouldBeTrue();
+		VisualStateManager.GoToState(control, "Tinted", useTransitions: true).ShouldBeTrue();
+		host.Tick(0.5, 0f, Surface);
+
+		control.Background = new SolidColorBrush(Red);
+		host.Tick(0.6, 0f, Surface);
+
+		BackgroundColor(control).ShouldBe(Blue);
+		first.Color.ShouldBe(Red);
+		VisualStateManager.GoToState(control, "Calm", useTransitions: false).ShouldBeTrue();
+		BackgroundColor(control).ShouldBe(Red);
+	}
+
+	/// <summary>Replacing the template mid-transition leaves every state: what the transition runs stops, what the state left
+	/// still set is released, and the transition never ends to apply the state entered's setters.</summary>
+	[Test]
+	public void Leaving_every_state_mid_transition_releases_everything()
+	{
+		var (host, control, group) = Rig();
+		var grow = new Storyboard
+		{
+			Children = { new DoubleAnimation { To = 5, Duration = TimeSpan.FromSeconds(1), Target = control, TargetProperty = FrameworkElement.HeightProperty } },
+		};
+		group.States.Add(State("Calm", null, OpacitySetter(control, 0.6f)));
+		group.States.Add(Alert(control));
+		group.Transitions.Add(Transition(null, null, 1, grow));
+		VisualStateManager.GoToState(control, "Calm", useTransitions: false).ShouldBeTrue();
+		VisualStateManager.GoToState(control, "Alert", useTransitions: true).ShouldBeTrue();
+		host.Tick(0.5, 0f, Surface);
+
+		VisualStateManager.LeaveAll(control);
+
+		control.Opacity.ShouldBe(1f);
+		control.Height.ShouldBe(20f);
+		BackgroundColor(control).ShouldBe(Red);
+		host.Tick(2, 0f, Surface);
+		control.Opacity.ShouldBe(1f);
+		control.Visibility.ShouldBe(Visibility.Visible);
+		group.CurrentState.ShouldBeNull();
+		host.Clock.HasActiveClocks.ShouldBeFalse();
+	}
+
+	/// <summary>A control enters its common state as its template is applied, as a WinUI control does, so the first change
+	/// after leaves Normal and takes a transition from it, as every later one does.</summary>
+	[Test]
+	public void A_controls_first_change_takes_a_transition_from_Normal()
+	{
+		var host = new UIHost();
+		var common = new VisualStateGroup { Name = "CommonStates" };
+		var control = new ContentControl
+		{
+			Width = 20,
+			Height = 20,
+			Template = new ControlTemplate
+			{
+				Factory = _ =>
+				{
+					var border = new Border();
+					common.States.Add(State("Normal"));
+					common.States.Add(State("PointerOver", null, OpacitySetter(border, 0.2f)));
+					common.Transitions.Add(Transition("Normal", "PointerOver", 1));
+					VisualStateManager.SetVisualStateGroups(border, [common]);
+					return border;
+				},
+			},
+		};
+		host.CreateRoot(UILayer.Default).Root.Content = control;
+		host.Tick(0, 0f, Surface);
+		common.CurrentState!.Name.ShouldBe("Normal");
+		var border = (Border)control.GetTemplateRoot()!;
+
+		VisualStateManager.GoToState(control, "PointerOver", useTransitions: true).ShouldBeTrue();
+		border.Opacity.ShouldBe(1f);
+		host.Tick(0.5, 0f, Surface);
+		border.Opacity.ShouldBe(0.6f, Tolerance);
+	}
+
+	/// <summary>A timed transition reuses the storyboard generated for it, that storyboard's animations, and the group's record
+	/// of it, so once warm a change through one allocates nothing either: run to its end or cut short, with a storyboard of
+	/// its own, and through one that takes no time.</summary>
+	[Test]
+	public void Changing_state_through_transitions_allocates_nothing_once_warm()
+	{
+		var (host, control, group) = Rig();
+		var grow = new Storyboard
+		{
+			Children = { new DoubleAnimation { To = 30, Duration = TimeSpan.FromSeconds(0.1), Target = control, TargetProperty = FrameworkElement.HeightProperty } },
+		};
+		group.States.Add(State("Calm"));
+		group.States.Add(Alert(control));
+		group.States.Add(State("Rising", Fade(control, to: 0.8, seconds: 0.1), OpacitySetter(control, 0.2f)));
+		group.Transitions.Add(Transition("Calm", "Alert", 0.1, grow));
+		group.Transitions.Add(Transition(null, "Rising", 0, Fade(control, to: 0.5, seconds: 0)));
+		group.Transitions.Add(Transition(null, null, 0.05));
+		Cycle(); // every change twice, so each of the group's two generated storyboards has been built for it
+		Cycle();
+
+		Allocations.ShouldAllocateNothing(() =>
+		{
+			for (var i = 0; i < 4; i++)
+				Cycle();
+		});
+		control.Opacity.ShouldBe(1f);
+		control.Visibility.ShouldBe(Visibility.Visible);
+
+		void Cycle()
+		{
+			VisualStateManager.GoToState(control, "Alert", useTransitions: true);
+			Frames(12);
+			VisualStateManager.GoToState(control, "Calm", useTransitions: true);
+			Frames(1);
+			VisualStateManager.GoToState(control, "Rising", useTransitions: true);
+			Frames(10);
+			VisualStateManager.GoToState(control, "Calm", useTransitions: true);
+			Frames(6);
+		}
+
+		void Frames(int count)
+		{
+			for (var i = 0; i < count; i++)
+			{
+				host.Tick(1.0 / 60.0, 0f, Surface);
+				host.Render();
+			}
+		}
 	}
 
 	[Test]
