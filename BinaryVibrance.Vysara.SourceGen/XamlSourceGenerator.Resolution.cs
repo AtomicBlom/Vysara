@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -840,6 +841,24 @@ partial class XamlSourceGenerator
 
 		return sb.ToString();
 	}
+
+	// Fingerprint of a view's own private members, with their signatures: its generated code is nested in it and reaches
+	// them (a path may read a private property, and a function may call a private method), so renaming one runs the
+	// generator for that view's markup again, which reports what no longer resolves instead of leaving generated code that
+	// no longer compiles. The shared fingerprint leaves private members out, so an edit to one re-runs only its own view.
+	private static string ComputeViewFingerprint(Compilation c, string xaml, CancellationToken ct)
+	{
+		ct.ThrowIfCancellationRequested();
+		if (XClassAttribute.Match(xaml) is not { Success: true } match || c.GetTypeByMetadataName(match.Groups[1].Value) is not { } view)
+			return "";
+		return string.Join(";", view.GetMembers()
+			.Where(static m => m.DeclaredAccessibility == Accessibility.Private && !m.IsImplicitlyDeclared)
+			.Select(static m => m.ToDisplayString(SurfaceFormat))
+			.OrderBy(static s => s, StringComparer.Ordinal));
+	}
+
+	// A root element's x:Class, through whatever prefix the markup gives XAML's namespace.
+	private static readonly Regex XClassAttribute = new(@"\b[\w.-]+:Class\s*=\s*[""']([^""']+)[""']", RegexOptions.CultureInvariant);
 
 	// One type's surface: its shape (base, interfaces, abstract/static), then each non-private member with its
 	// accessibility, type, parameters and accessors. A property that gains a setter, changes type or becomes

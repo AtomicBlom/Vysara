@@ -63,11 +63,8 @@ partial class XamlSourceGenerator
 			: ResolvePathBind(gen, scope, attr, targetVar, targetType, prop, spec, rootType, rootName, fromPage, atView: !fromItem);
 		if (bind is null)
 			return;
-		if (bind.OneWay)
-		{
-			foreach (var path in bind.Tracked)
-				FollowDependencyProperties(gen, path, rootType);
-		}
+		if (bind.OneWay && !bind.Tracked.All(path => FollowDependencyProperties(gen, attr, bind, path, rootType)))
+			return;
 		bind.FallbackValue = fallbackCode;
 		bind.TargetNullValue = targetNullCode;
 		if (scope.IsControlTemplate)
@@ -96,21 +93,48 @@ partial class XamlSourceGenerator
 	// property behind it, that property, which a OneWay binding follows through RegisterPropertyChangedCallback, as WinUI's
 	// x:Bind does (an element raises no PropertyChanged for one). The first member is read from the binding's root
 	// (`rootType`), or from the view's root where a template's path starts there; a static member has none.
-	private static void FollowDependencyProperties(Gen gen, BindPath path, INamedTypeSymbol? rootType)
+	// What it can't follow it reports, and returns false, rather than read once what the binding says it follows: a
+	// dependency property whose field the generated class can't reach, and a value read from an element (any
+	// DependencyObject that raises no PropertyChanged but the view itself, whose code-behind calls Bindings.Update) through
+	// a member that is no dependency property, such as ScrollViewer.VerticalOffset. WinUI's x:Bind reads those once without
+	// a word. A member an element's path only reads through (ItemsControl.Items) is read once, as it never changes.
+	private static bool FollowDependencyProperties(Gen gen, XAttribute attr, Bind bind, BindPath path, INamedTypeSymbol? rootType)
 	{
 		if (gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.DependencyObject") is not { } dependencyObject)
-			return;
+			return true;
+		var notifying = gen.Compilation.GetTypeByMetadataName("System.ComponentModel.INotifyPropertyChanged");
+		var mode = bind.TwoWay ? "TwoWay" : "OneWay";
 		var properties = new string?[path.Length];
 		for (var i = 0; i < path.Length; i++)
 		{
 			var owner = i > 0 ? path.ResultTypes[i - 1] as INamedTypeSymbol
 				: path.StaticOwner is not null ? null
 				: path.FromPage ? gen.PageType : rootType;
-			if (owner is not null && IsAssignableTo(owner, dependencyObject) && FindDependencyProperty(owner, path.Segments[i]) is { } field
-				&& gen.Compilation.IsSymbolAccessibleWithin(field, GeneratedClass(gen)))
+			if (owner is null || !IsAssignableTo(owner, dependencyObject))
+				continue;
+			var segment = path.Segments[i];
+			if (FindDependencyProperty(owner, segment) is { } field)
+			{
+				if (!gen.Compilation.IsSymbolAccessibleWithin(field, GeneratedClass(gen)) && !InheritedByView(gen, field))
+				{
+					gen.Report(OutsideSubset, attr, $"Following {owner.Name}.{segment} with Mode={mode}",
+						$" (its dependency property's field {field.ContainingType.ToDisplayString()}.{field.Name} is {field.DeclaredAccessibility.ToString().ToLowerInvariant()}, so the view can't follow it; make the field internal or public, or read it once with Mode=OneTime)");
+					return false;
+				}
 				properties[i] = $"{Fq(field.ContainingType)}.{field.Name}";
+				continue;
+			}
+			var theView = i == 0 && SymbolEqualityComparer.Default.Equals(owner, gen.PageType);
+			var notifies = notifying is not null && owner.AllInterfaces.Contains(notifying, SymbolEqualityComparer.Default);
+			if (i == path.Length - 1 && !theView && !notifies)
+			{
+				gen.Report(OutsideSubset, attr, $"Following {owner.Name}.{segment}, which is no dependency property, with Mode={mode}",
+					" (an element raises no PropertyChanged, so the binding would keep the first value it read; bind a dependency property, or read it once with Mode=OneTime)");
+				return false;
+			}
 		}
 		path.DependencyProperties = properties;
+		return true;
 	}
 
 	// A path binding: the path read from the root, or the root itself where there is no path (a template's item, or a
@@ -239,7 +263,7 @@ partial class XamlSourceGenerator
 				owner = reached.Leaf as INamedTypeSymbol;
 				ownerName = reached.Leaf.ToDisplayString();
 			}
-			named = owner is null ? [] : MethodsOf(owner, methodName);
+			named = owner is null ? [] : MethodsOf(owner, methodName, gen.Compilation.ObjectType);
 		}
 
 		var arguments = new BindPath[spec.Arguments.Count];
@@ -293,13 +317,13 @@ partial class XamlSourceGenerator
 		};
 	}
 
-	// The ordinary methods named `name` that a value of `type` has: its own and its bases' (an interface's own and those
-	// of the interfaces it extends), a base's left out where a type nearer `type` declares one taking the same parameters,
-	// which overrides or hides it, so calling either is one call.
-	private static List<IMethodSymbol> MethodsOf(INamedTypeSymbol type, string name)
+	// The ordinary methods named `name` that a value of `type` has: its own and its bases' (an interface's own, those of
+	// the interfaces it extends, then `objectType`'s, which every value it holds has too), a base's left out where a type
+	// nearer `type` declares one taking the same parameters, which overrides or hides it, so calling either is one call.
+	private static List<IMethodSymbol> MethodsOf(INamedTypeSymbol type, string name, INamedTypeSymbol objectType)
 	{
 		var methods = new List<IMethodSymbol>();
-		IEnumerable<INamedTypeSymbol> types = type.TypeKind == TypeKind.Interface ? [type, .. type.AllInterfaces] : Bases(type);
+		IEnumerable<INamedTypeSymbol> types = type.TypeKind == TypeKind.Interface ? [type, .. type.AllInterfaces, objectType] : Bases(type);
 		foreach (var t in types)
 		{
 			foreach (var method in t.GetMembers(name).OfType<IMethodSymbol>())
@@ -612,6 +636,14 @@ partial class XamlSourceGenerator
 	private static string HelperTarget(Bind b, bool template) =>
 		template ? $"_e_{b.TargetVar}" : b.TargetVar == "this" ? "_root" : $"_root.{b.TargetVar}";
 
+	// Whether the member at `depth` along `path` is followed through its dependency property (RegisterPropertyChangedCallback)
+	// rather than by INotifyPropertyChanged.
+	private static bool IsFollowedProperty(BindPath path, int depth) =>
+		depth < path.DependencyProperties.Length && path.DependencyProperties[depth] is not null;
+
+	// The helper's field keeping a property callback's delegate: OnPathChanged's is _onPathChanged.
+	private static string CallbackField(string callback) => $"_{char.ToLowerInvariant(callback[0])}{callback.Substring(1)}";
+
 	// A binding helper class, at `indent`. It pushes each binding's value, wires each TwoWay binding's control back to its
 	// source, and follows every OneWay path: INotifyPropertyChanged on each object along it, and the dependency property
 	// behind each member read from an element (RegisterPropertyChangedCallback), so a change to a leaf updates the
@@ -630,6 +662,7 @@ partial class XamlSourceGenerator
 	{
 		const string dependencyObject = "global::BinaryVibrance.Vysara.DependencyObject";
 		const string dependencyProperty = "global::BinaryVibrance.Vysara.DependencyProperty";
+		const string callbackType = "global::BinaryVibrance.Vysara.DependencyPropertyChangedCallback";
 		var sb = new StringBuilder();
 		void Line(string text = "") => sb.AppendLine(text.Length == 0 ? "" : indent + text);
 		var page = pageType is null ? null : "_page";
@@ -643,26 +676,60 @@ partial class XamlSourceGenerator
 		// member read from an element, with what reaches the element. Each owner is read null-conditionally through its
 		// reference-typed parents, so a null intermediate is a null source that Track() and TrackProperty() skip rather
 		// than throwing.
+		// Each dependency property is followed by a callback of its own, which knows what its change does: one a path reads
+		// through rewires and refreshes everything (OnPathChanged), and one only read as a value updates the bindings that
+		// show it. So a change reaches no binding by its name, and one whose name some path reads through elsewhere
+		// doesn't rewire them all, which would allocate on every change of an animated value.
 		var trackExprs = new List<string>();
 		var propertyTracks = new List<(string Owner, string Property)>();
+		var rewiringProperties = new HashSet<(string Owner, string Property)>();
+		var propertyUpdates = new Dictionary<(string Owner, string Property), List<int>>();
 		if (followed.Count > 0)
 			trackExprs.Add("_root");
 		if (page is not null && followed.Any(i => binds[i].Tracked.Any(static p => p.FromPage)))
 			trackExprs.Add(page);
-		foreach (var b in followed.Select(i => binds[i]))
+		foreach (var i in followed)
 		{
-			foreach (var path in b.Tracked)
+			foreach (var path in binds[i].Tracked)
 			{
 				for (var depth = 0; depth < path.Length; depth++)
 				{
 					var owner = depth == 0 ? path.Root("_root", page) : PathRead("_root", path, depth, page);
 					if (depth > 0 && !trackExprs.Contains(owner))
 						trackExprs.Add(owner);
-					if (depth < path.DependencyProperties.Length && path.DependencyProperties[depth] is { } property && !propertyTracks.Contains((owner, property)))
-						propertyTracks.Add((owner, property));
+					if (!IsFollowedProperty(path, depth))
+						continue;
+					var track = (owner, path.DependencyProperties[depth]!);
+					if (!propertyTracks.Contains(track))
+						propertyTracks.Add(track);
+					if (depth < path.Length - 1)
+						rewiringProperties.Add(track);
+					else
+					{
+						if (!propertyUpdates.TryGetValue(track, out var updates))
+							propertyUpdates[track] = updates = [];
+						if (!updates.Contains(i))
+							updates.Add(i);
+					}
 				}
 			}
 		}
+		// The callback each followed property is given: OnPathChanged, or the one updating its bindings, one per distinct set.
+		var updateCallbacks = new List<List<int>>();
+		string PropertyCallback((string Owner, string Property) track)
+		{
+			if (rewiringProperties.Contains(track))
+				return "OnPathChanged";
+			var updates = propertyUpdates[track];
+			var at = updateCallbacks.FindIndex(u => u.SequenceEqual(updates));
+			if (at < 0)
+			{
+				updateCallbacks.Add(updates);
+				at = updateCallbacks.Count - 1;
+			}
+			return $"OnValueChanged_{at}";
+		}
+		var propertyCallbacks = propertyTracks.Select(PropertyCallback).ToList();
 
 		Line(template
 			? $"private sealed class {className} : global::BinaryVibrance.Vysara.Controls.IDataTemplateBindings"
@@ -672,6 +739,9 @@ partial class XamlSourceGenerator
 		Line("\tprivate readonly global::System.Collections.Generic.List<global::System.ComponentModel.INotifyPropertyChanged> _tracked = new();");
 		if (propertyTracks.Count > 0)
 			Line($"\tprivate readonly global::System.Collections.Generic.List<({dependencyObject} Owner, {dependencyProperty} Property, long Token)> _trackedProperties = new();");
+		// Each property callback's delegate, made the first time it is registered and kept, so following again allocates none.
+		foreach (var callback in propertyCallbacks.Distinct())
+			Line($"\tprivate {callbackType}? {CallbackField(callback)};");
 		var targets = binds.GroupBy(static b => b.TargetVar).Select(static g => g.First()).ToList();
 		// A template's elements, and the page, are handed over by an object initializer, not the constructor, so a binding
 		// added to the template under hot reload adds a field rather than changing a signature, which the runtime can't
@@ -822,8 +892,8 @@ partial class XamlSourceGenerator
 		Line("\t\tUnsubscribe();");
 		foreach (var expr in trackExprs)
 			Line($"\t\tTrack({expr});");
-		foreach (var (owner, property) in propertyTracks)
-			Line($"\t\tTrackProperty({owner}, {property});");
+		for (var t = 0; t < propertyTracks.Count; t++)
+			Line($"\t\tTrackProperty({propertyTracks[t].Owner}, {propertyTracks[t].Property}, {CallbackField(propertyCallbacks[t])} ??= {propertyCallbacks[t]});");
 		Line("\t}");
 		Line();
 		Line("\tprivate void Unsubscribe()");
@@ -844,24 +914,44 @@ partial class XamlSourceGenerator
 		Line();
 		if (propertyTracks.Count > 0)
 		{
-			Line($"\tprivate void TrackProperty({dependencyObject}? o, {dependencyProperty} property)");
+			Line($"\tprivate void TrackProperty({dependencyObject}? o, {dependencyProperty} property, {callbackType} callback)");
 			Line("\t{");
-			Line("\t\tif (o is not null) _trackedProperties.Add((o, property, o.RegisterPropertyChangedCallback(property, OnDependencyPropertyChanged)));");
+			Line("\t\tif (o is not null) _trackedProperties.Add((o, property, o.RegisterPropertyChangedCallback(property, callback)));");
 			Line("\t}");
 			Line();
-			Line($"\tprivate void OnDependencyPropertyChanged({dependencyObject} sender, {dependencyProperty} property) => Changed(property.Name);");
-			Line();
+			if (rewiringProperties.Count > 0)
+			{
+				Line($"\tprivate void OnPathChanged({dependencyObject} sender, {dependencyProperty} property)");
+				Line("\t{");
+				Line("\t\tSubscribe();");
+				Line("\t\tRefresh();");
+				Line("\t}");
+				Line();
+			}
+			for (var c = 0; c < updateCallbacks.Count; c++)
+			{
+				Line($"\tprivate void OnValueChanged_{c}({dependencyObject} sender, {dependencyProperty} property)");
+				Line("\t{");
+				foreach (var i in updateCallbacks[c])
+					Line($"\t\tUpdate_{i}();");
+				Line("\t}");
+				Line();
+			}
 		}
 
-		// A change to a segment before any path's leaf swaps an object the paths read through, so it rewires (Subscribe)
-		// and refreshes everything; a change to a leaf updates the bindings that read it.
+		// What PropertyChanged names. A change to a segment before any path's leaf swaps an object the paths read through,
+		// so it rewires (Subscribe) and refreshes everything; a change to a leaf updates the bindings that read it. A
+		// member followed through its dependency property has its own callback above, and is no name here.
 		var intermediateNames = new HashSet<string>();
 		foreach (var b in followed.Select(i => binds[i]))
 		{
 			foreach (var path in b.Tracked)
 			{
 				for (var i = 0; i < path.Length - 1; i++)
-					intermediateNames.Add(path.Segments[i]);
+				{
+					if (!IsFollowedProperty(path, i))
+						intermediateNames.Add(path.Segments[i]);
+				}
 			}
 		}
 		var leafUpdates = new Dictionary<string, List<int>>();
@@ -869,7 +959,7 @@ partial class XamlSourceGenerator
 		{
 			foreach (var path in binds[i].Tracked)
 			{
-				if (path.Length == 0)
+				if (path.Length == 0 || IsFollowedProperty(path, path.Length - 1))
 					continue;
 				var leaf = path.Segments[path.Length - 1];
 				if (intermediateNames.Contains(leaf))

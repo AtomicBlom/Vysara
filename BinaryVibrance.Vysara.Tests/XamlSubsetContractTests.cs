@@ -210,6 +210,8 @@ public sealed class XamlSubsetContractTests
 		("a property whose setter the generated class can't reach", """<local:Plate Locked="1" />""", "VYSARA025"),
 		("a property with an init-only setter", """<local:Plate><local:Plate.Depth>1</local:Plate.Depth></local:Plate>""", "VYSARA025"),
 		("a composition type, which the default namespace does not map", """<StackPanel><CompositionColorBrush /></StackPanel>""", "VYSARA003"),
+		("Mode=OneWay through an element's member that is no dependency property, which WinUI's x:Bind reads once", """<ScrollViewer x:Name="Scroller" /><Border Width="{x:Bind Scroller.VerticalOffset, Mode=OneWay}" />""", "VYSARA025"),
+		("an element named Bindings in a view with {x:Bind}s, the name WinUI's gives the member holding them", """<TextBlock x:Name="Bindings" Text="{x:Bind ViewModel.Caption}" />""", "VYSARA032"),
 	];
 
 	// WinUI forms that build with one warning, since ignoring them changes nothing the view shows.

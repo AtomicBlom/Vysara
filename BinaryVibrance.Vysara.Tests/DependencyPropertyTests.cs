@@ -239,4 +239,36 @@ public sealed class DependencyPropertyTests
 		first.ShouldBe(1);
 		second.ShouldBe(2);
 	}
+
+	[Test]
+	public void Unregistering_one_callback_keeps_the_others_in_order()
+	{
+		var tb = new TextBlock();
+		var heard = new List<int>();
+		tb.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => heard.Add(1));
+		var second = tb.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => heard.Add(2));
+		tb.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => heard.Add(3));
+
+		tb.UnregisterPropertyChangedCallback(TextBlock.TextProperty, second);
+		tb.UnregisterPropertyChangedCallback(TextBlock.TextProperty, second); // a token it no longer holds
+		tb.Text = "a";
+		heard.ShouldBe([1, 3]);
+	}
+
+	/// <summary>An object of the built-in look never changes, and is shared by every control and UI thread that shows it, so
+	/// it keeps no callback: each registration, from any number of threads at once, hands out a token of its own that
+	/// removes nothing.</summary>
+	[Test]
+	public void A_sealed_object_keeps_no_callback()
+	{
+		var brush = Media.Brush.Sealed(HdrColor.FromRgb(1, 2, 3));
+		var tokens = new long[256];
+
+		Parallel.For(0, tokens.Length, i => tokens[i] = brush.RegisterPropertyChangedCallback(Media.Brush.OpacityProperty, static (_, _) => { }));
+
+		tokens.Distinct().Count().ShouldBe(tokens.Length);
+		typeof(DependencyObject).GetField("_changeCallbacks", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+			.GetValue(brush).ShouldBeNull();
+		brush.UnregisterPropertyChangedCallback(Media.Brush.OpacityProperty, tokens[0]);
+	}
 }

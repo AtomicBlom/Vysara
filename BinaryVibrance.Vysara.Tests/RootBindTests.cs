@@ -398,7 +398,7 @@ public sealed class RootBindTests
 	{
 		var text = Generated(Rows("""<TextBlock Text="{vysara:RootBind Search.Text, Mode=OneWay}" />""").Replace("<StackPanel>", """<StackPanel><TextBox x:Name="Search" />"""));
 
-		text.ShouldContain("TrackProperty(_page.Search, global::BinaryVibrance.Vysara.Controls.TextBox.TextProperty);");
+		text.ShouldContain("TrackProperty(_page.Search, global::BinaryVibrance.Vysara.Controls.TextBox.TextProperty, _onValueChanged_0 ??= OnValueChanged_0);");
 	}
 
 	[Test]

@@ -120,6 +120,11 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 	// quietly makes the transition run for changes it was not written for; Vysara reports it instead.
 	private static readonly DiagnosticDescriptor UnknownVisualState = new("VYSARA031", "Unknown visual state",
 		"VisualTransition {0}=\"{1}\" names no VisualState of the group '{2}'", "Vysara", DiagnosticSeverity.Error, true);
+	// A view with bindings holds them in a member named Bindings, as WinUI's generated code does. A member of that name the
+	// view already has would be a C# error inside the generated code (or, inherited, a warning that hides it), so it is
+	// reported where it is written instead.
+	private static readonly DiagnosticDescriptor BindingsNameTaken = new("VYSARA032", "Name taken from the view's Bindings",
+		"{0} takes the name Bindings, which a view with {{x:Bind}}s gives the member holding them, as WinUI's does; rename it", "Vysara", DiagnosticSeverity.Error, true);
 
 	// The x: directives Vysara reads, and where: x:Name on any element (and on a visual state or group), x:FieldModifier
 	// beside it, x:Key on a resource, x:Class on the root and x:DataType on a DataTemplate. x:Uid is ignored with a
@@ -202,7 +207,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 			.Select(static (compilation, ct) => (Compilation: compilation, Fingerprint: ComputeFingerprint(compilation, ct)));
 		var results = inputs
 			.Combine(surface)
-			.Select(static (pair, _) => new CompilationSnapshot(pair.Left, pair.Right.Compilation, pair.Right.Fingerprint))
+			.Select(static (pair, ct) => new CompilationSnapshot(pair.Left, pair.Right.Compilation, pair.Right.Fingerprint,
+				ComputeViewFingerprint(pair.Right.Compilation, pair.Left.Text, ct)))
 			.Select(static (snap, ct) => Generate(snap.Input, snap.Compilation, ct))
 			.WithTrackingName(TrackName);
 
@@ -221,11 +227,13 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 	// Combines the XAML input with the compilation but compares equal only when both the XAML text
 	// AND the type surface (fingerprint) are unchanged — ignores the Compilation reference itself,
 	// which is a new object on every keystroke. This breaks the "incremental in name only" pattern that
-	// ran Generate on every C# edit even when no relevant type had changed.
-	private readonly record struct CompilationSnapshot(XamlInput Input, Compilation Compilation, string Fingerprint)
+	// ran Generate on every C# edit even when no relevant type had changed. `ViewFingerprint` adds the
+	// view's own private members, which its generated code reaches and the shared fingerprint leaves out.
+	private readonly record struct CompilationSnapshot(XamlInput Input, Compilation Compilation, string Fingerprint, string ViewFingerprint)
 	{
-		public bool Equals(CompilationSnapshot other) => Input == other.Input && Fingerprint == other.Fingerprint;
-		public override int GetHashCode() => (Input.GetHashCode() * 397) ^ Fingerprint.GetHashCode();
+		public bool Equals(CompilationSnapshot other) =>
+			Input == other.Input && Fingerprint == other.Fingerprint && ViewFingerprint == other.ViewFingerprint;
+		public override int GetHashCode() => (((Input.GetHashCode() * 397) ^ Fingerprint.GetHashCode()) * 397) ^ ViewFingerprint.GetHashCode();
 	}
 
 	private readonly record struct DiagnosticInfo(DiagnosticDescriptor Descriptor, string FilePath, TextSpan Span, LinePositionSpan LineSpan, EquatableArray<string> Args)
@@ -320,6 +328,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public StringBuilder Methods { get; } = new();
 		public List<string> EventWires { get; } = [];
 		public List<Bind> Bindings { get; } = [];
+		// The x:Name of an element of the view named Bindings, whose field would take the name of the view's Bindings.
+		public XAttribute? BindingsName { get; set; }
 		public List<DiagnosticInfo> Diagnostics { get; } = [];
 		public HashSet<string> UsedNames { get; } = ["Root"];
 		public INamedTypeSymbol? RootType { get; set; }
@@ -441,7 +451,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// Every binding on the view goes to its _Bindings helper, the view's Bindings, which reads them all as the view's
 		// root first joins a live tree (its Loading), as WinUI's does, so what the constructor sets after InitializeComponent
 		// is what they show. A root that is no FrameworkElement has no Loading, and is read at the end of InitializeComponent.
-		var hasBindings = gen.Bindings.Count > 0;
+		var hasBindings = gen.Bindings.Count > 0 && !ReportBindingsNameTaken(gen, classAttr, rootIsSealed);
 		var rootLoads = gen.FrameworkElementType is { } frameworkElement && gen.RootType is { } loadingRoot && IsAssignableTo(loadingRoot, frameworkElement);
 
 		var sb = new StringBuilder();
@@ -529,6 +539,64 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		return new GenResult(sources, gen.Diagnostics.ToArray());
 	}
 
+	// Whether the view already has a member named Bindings, which its bindings' helper is kept in: an element's x:Name,
+	// reported at the x:Name, or a member its code-behind declares or it inherits (from its root's type, or a base its
+	// code-behind names), reported at x:Class. Its bindings are then left out, so the report stands alone rather than
+	// beside C# errors in code the view's author never wrote.
+	private static bool ReportBindingsNameTaken(Gen gen, XAttribute classAttr, bool rootIsSealed)
+	{
+		if (gen.BindingsName is { } nameAttr)
+		{
+			gen.Report(BindingsNameTaken, nameAttr, "x:Name=\"Bindings\"");
+			return true;
+		}
+		if (gen.PageType is not { } view)
+			return false;
+		if (!view.GetMembers("Bindings").IsEmpty)
+		{
+			gen.Report(BindingsNameTaken, classAttr, $"The member Bindings that {view.ToDisplayString()} declares");
+			return true;
+		}
+		foreach (var start in new[] { view.BaseType, rootIsSealed ? null : gen.RootType })
+		{
+			for (var type = start; type is not null; type = type.BaseType)
+			{
+				if (type.GetMembers("Bindings").FirstOrDefault(m => VisibleToDerived(m, view)) is { } inherited)
+				{
+					gen.Report(BindingsNameTaken, classAttr, $"The member Bindings that {view.ToDisplayString()} inherits from {inherited.ContainingType.ToDisplayString()}");
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	// Whether a member of a base class is visible in the view that derives from it. The view's base may come from the
+	// partial this generator writes, which the compilation it is handed doesn't hold yet, so the compiler would call a
+	// protected member of that base out of the view's reach.
+	private static bool VisibleToDerived(ISymbol member, INamedTypeSymbol view) => member.DeclaredAccessibility switch
+	{
+		Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal => true,
+		Accessibility.Internal or Accessibility.ProtectedAndInternal =>
+			SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, view.ContainingAssembly)
+			|| member.ContainingAssembly.GivesAccessTo(view.ContainingAssembly),
+		_ => false,
+	};
+
+	// Whether a static member is one the view inherits from the root element's type, which the partial this generator
+	// writes makes its base, so the code nested in the view reaches it though the compilation can't tell yet.
+	private static bool InheritedByView(Gen gen, ISymbol member)
+	{
+		if (gen.PageType is not { } view || gen.RootType is not { IsSealed: false } root || !member.IsStatic)
+			return false;
+		for (INamedTypeSymbol? type = root; type is not null; type = type.BaseType)
+		{
+			if (SymbolEqualityComparer.Default.Equals(type, member.ContainingType))
+				return VisibleToDerived(member, view);
+		}
+		return false;
+	}
+
 	private static string? EmitElement(Gen gen, Scope scope, XElement el, bool isRoot = false)
 	{
 		gen.Ct.ThrowIfCancellationRequested();
@@ -555,6 +623,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		var typeName = type.ToDisplayString();
 		var nameAttr = el.Attribute(X + "Name");
 		var hasName = TryValidateName(gen, scope, nameAttr);
+		if (hasName && !scope.IsTemplate && nameAttr!.Value == "Bindings")
+			gen.BindingsName = nameAttr;
 
 		string var;
 		if (scope.IsTemplate)

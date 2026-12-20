@@ -1,6 +1,7 @@
 using System.IO.Pipes;
 using System.Numerics;
 using BinaryVibrance.Vysara.Controls;
+using BinaryVibrance.Vysara.Media;
 
 namespace BinaryVibrance.Vysara.Tests.DiagnosticsOff;
 
@@ -45,6 +46,49 @@ public sealed class DiagnosticsOffTests
 		host.Render();
 
 		view.Title.Text.ShouldBe("Off");
+	}
+
+	/// <summary>A view's {x:Bind}s, which reach members and dependency properties through generated code and nothing else,
+	/// read, follow and write back as a game ships, with no reflection to trim away.</summary>
+	[Test]
+	public void A_views_bindings_read_follow_and_write_back()
+	{
+		var view = new BindOffView();
+		var host = new UIHost();
+		host.CreateRoot(UILayer.Default).Root.Content = view.Root;
+		host.Tick(0.016, 0f, Surface);
+
+		view.Once.Text.ShouldBe("first");
+		view.Echo.Text.ShouldBe("SEED");
+		view.Volume.Value.ShouldBe(30);
+		RowTexts(view.Rows).ShouldBe(["a", "b"]);
+
+		view.ViewModel.Caption = "second";
+		view.Search.Text = "typed";
+		view.Volume.Value = 70;
+		view.ViewModel.Rows[0].Name = "renamed";
+		host.Tick(0.016, 0f, Surface);
+
+		view.Once.Text.ShouldBe("first");
+		view.Live.Text.ShouldBe("second");
+		view.Echo.Text.ShouldBe("TYPED");
+		view.ViewModel.Volume.ShouldBe(70);
+		RowTexts(view.Rows).ShouldBe(["renamed", "b"]);
+	}
+
+	// The text of every TextBlock below an element, in the order the visual tree draws them.
+	private static List<string> RowTexts(UIElement element)
+	{
+		var texts = new List<string>();
+		for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+		{
+			var child = VisualTreeHelper.GetChild(element, i);
+			if (child is TextBlock text)
+				texts.Add(text.Text);
+			else
+				texts.AddRange(RowTexts(child));
+		}
+		return texts;
 	}
 
 	[Test]

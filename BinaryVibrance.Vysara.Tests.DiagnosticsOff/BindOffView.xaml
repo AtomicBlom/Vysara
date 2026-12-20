@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A view whose {x:Bind}s run where a game ships, trimmed and compiled ahead of time: read once, followed through the view
+     model and through an element's dependency property, written back, a function, and a row's. -->
+<StackPanel xmlns="https://github.com/AtomicBlom/Vysara/ui"
+			xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			xmlns:local="using:BinaryVibrance.Vysara.Tests.DiagnosticsOff"
+			x:Class="BinaryVibrance.Vysara.Tests.DiagnosticsOff.BindOffView">
+	<TextBlock x:Name="Once" Text="{x:Bind ViewModel.Caption}" />
+	<TextBlock x:Name="Live" Text="{x:Bind ViewModel.Caption, Mode=OneWay}" />
+	<TextBox x:Name="Search" Text="seed" />
+	<TextBlock x:Name="Echo" Text="{x:Bind Shout(Search.Text), Mode=OneWay}" />
+	<Slider x:Name="Volume" Maximum="100" Value="{x:Bind ViewModel.Volume, Mode=TwoWay}" />
+	<ItemsControl x:Name="Rows" ItemsSource="{x:Bind ViewModel.Rows}">
+		<ItemsControl.ItemTemplate>
+			<DataTemplate x:DataType="local:BindOffRow">
+				<TextBlock Text="{x:Bind Name, Mode=OneWay}" />
+			</DataTemplate>
+		</ItemsControl.ItemTemplate>
+	</ItemsControl>
+</StackPanel>

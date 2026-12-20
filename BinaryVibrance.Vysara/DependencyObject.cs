@@ -361,7 +361,9 @@ public abstract class DependencyObject
 	/// <summary>Call <paramref name="callback"/> whenever the value of <paramref name="dp"/> on this object changes, from
 	/// any level (a local value, a style's, a template's, an inherited one or an animation's), after the property's own
 	/// change handling, as WinUI's <c>RegisterPropertyChangedCallback</c> does. A compiled <c>{x:Bind}</c> follows an
-	/// element's dependency property through it.</summary>
+	/// element's dependency property through it. Register on the thread that owns the object, as for any change to it. An
+	/// object of Vysara's built-in look, which never changes and is shared by every control and UI thread that shows it,
+	/// keeps no callback: the token it returns removes nothing, and nothing holds <paramref name="callback"/>.</summary>
 	/// <param name="dp">The property to follow.</param>
 	/// <param name="callback">Called with this object and <paramref name="dp"/> after each change.</param>
 	/// <returns>The token that <see cref="UnregisterPropertyChangedCallback"/> removes the callback with.</returns>
@@ -370,6 +372,8 @@ public abstract class DependencyObject
 		ArgumentNullException.ThrowIfNull(dp);
 		ArgumentNullException.ThrowIfNull(callback);
 		var token = Interlocked.Increment(ref s_lastCallbackToken);
+		if (IsSealed)
+			return token;
 		_changeCallbacks ??= [];
 		_changeCallbacks[dp.GlobalIndex] = _changeCallbacks.TryGetValue(dp.GlobalIndex, out var existing)
 			? [.. existing, (token, callback)]
@@ -386,13 +390,21 @@ public abstract class DependencyObject
 		ArgumentNullException.ThrowIfNull(dp);
 		if (_changeCallbacks is null || !_changeCallbacks.TryGetValue(dp.GlobalIndex, out var existing))
 			return;
-		var kept = Array.FindAll(existing, c => c.Token != token);
-		if (kept.Length == existing.Length)
+		// A token is handed out once, so it names one callback at most.
+		var at = 0;
+		while (at < existing.Length && existing[at].Token != token)
+			at++;
+		if (at == existing.Length)
 			return;
-		if (kept.Length > 0)
-			_changeCallbacks[dp.GlobalIndex] = kept;
-		else
+		if (existing.Length == 1)
+		{
 			_changeCallbacks.Remove(dp.GlobalIndex);
+			return;
+		}
+		var kept = new (long Token, DependencyPropertyChangedCallback Callback)[existing.Length - 1];
+		Array.Copy(existing, kept, at);
+		Array.Copy(existing, at + 1, kept, at, existing.Length - at - 1);
+		_changeCallbacks[dp.GlobalIndex] = kept;
 	}
 
 	// Call what RegisterPropertyChangedCallback registered for `dp`, once its value on this object has changed.
