@@ -245,9 +245,13 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// The type whose static member the path starts at, as {x:Bind local:Settings.Current.Name} names it; null for a
 		// path from the binding's root.
 		public INamedTypeSymbol? StaticOwner { get; init; }
+		// Whether a template's path starts at the view's root, reached through the page the template's factory was given,
+		// rather than at its item: a {vysara:RootBind} inside a DataTemplate.
+		public bool FromPage { get; init; }
 
-		// Where the path is read from: the static owner, fully qualified, or else `root`.
-		public string Root(string root) => StaticOwner is null ? root : Fq(StaticOwner);
+		// Where the path is read from: the static owner, fully qualified, the page (`page`) for a path from it, or else `root`.
+		public string Root(string root, string? page = null) =>
+			StaticOwner is not null ? Fq(StaticOwner) : FromPage ? page ?? throw new InvalidOperationException("a path from the page, read where there is none") : root;
 	}
 
 	// What an {x:Bind} sets: a property of the element, or an attached property through its owner's static setter. Member
@@ -293,6 +297,10 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public string Path { get; } = path;
 		public SourceText Text { get; } = text;
 		public INamedTypeSymbol? PageType { get; } = pageType;
+		// The view's class (x:Class), fully qualified: the type a DataTemplate's factory takes the page as.
+		public string PageClass { get; init; } = "";
+		// The view's x:Name'd elements and their types, which a {vysara:RootBind}'s path may start at (PageElements).
+		public Dictionary<string, INamedTypeSymbol> PageNames { get; set; } = [];
 		public CancellationToken Ct { get; } = ct;
 		public List<string> Fields { get; } = [];
 		public StringBuilder Body { get; } = new();
@@ -337,6 +345,9 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// The {x:Bind}/{TemplateBinding} data-root expression (e.g. "__data" / "__tc") and its type, for a template.
 		public string DataRootExpr { get; init; } = "";
 		public INamedTypeSymbol? DataRootType { get; init; }
+		// What reaches the page here: `this` in InitializeComponent, a DataTemplate factory's `__page`; null in a
+		// ControlTemplate, shared by every control it is applied to, and in a template built inside one.
+		public string? PageExpr { get; init; }
 		// The RecordSource calls for the elements and style setters this scope builds, emitted together at its end behind the
 		// diagnostics switch, so one check covers them and the trimmer drops the lot where the switch is off.
 		public List<string> SourceRecords { get; } = [];
@@ -345,6 +356,37 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 
 		// Append a statement at InitializeComponent / factory-body indentation (both are two tabs deep).
 		public void Emit(string statement) => Body.AppendLine("\t\t" + statement);
+	}
+
+	// The view's x:Name'd elements and their types, which a {vysara:RootBind}'s path may start at, as an {x:Bind}'s may in
+	// WinUI: every UIElement built in InitializeComponent below the root with a usable name, but none inside a template,
+	// whose names are its own. Collected before anything is built, so a template may name an element declared below it,
+	// since the view's fields are all there before any row reads them. A name given twice is the first element's, as its
+	// field is.
+	private static Dictionary<string, INamedTypeSymbol> PageElements(Gen gen, XElement root)
+	{
+		var names = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
+		if (gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.UIElement") is not { } uiElement)
+			return names;
+		foreach (var child in root.Elements())
+			Visit(child);
+		return names;
+
+		void Visit(XElement el)
+		{
+			var ns = el.Name.Namespace;
+			if (IsIgnorable(el, ns))
+				return;
+			var local = el.Name.LocalName;
+			if (local is "ControlTemplate" or "DataTemplate" or "ItemsPanelTemplate" || local == "VisualStateManager.VisualStateGroups")
+				return;
+			// "Root" is reserved for the field of a sealed root (TryValidateName), so no element below it keeps that name
+			if (!local.Contains('.') && el.Attribute(X + "Name")?.Value is { } name && IsValidFieldIdentifier(name) && name != "Root"
+				&& !names.ContainsKey(name) && ResolveType(gen.Compilation, ns == XNamespace.None ? Ui : ns, local) is { } type && IsAssignableTo(type, uiElement))
+				names[name] = type;
+			foreach (var child in el.Elements())
+				Visit(child);
+		}
 	}
 
 	// The property child elements flow into, and whether it is a collection (append) or a single slot (assign).
@@ -374,8 +416,9 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		var (ns, cls) = SplitClass(classAttr.Value);
 		var fullClass = classAttr.Value;
 		var pageType = compilation.GetTypeByMetadataName(fullClass);
-		var gen = new Gen(compilation, input.Path, text, pageType, ct);
-		var pageScope = new Scope { Body = gen.Body, Names = gen.UsedNames };
+		var gen = new Gen(compilation, input.Path, text, pageType, ct) { PageClass = pageType is null ? $"global::{fullClass}" : Fq(pageType) };
+		gen.PageNames = PageElements(gen, root);
+		var pageScope = new Scope { Body = gen.Body, Names = gen.UsedNames, PageExpr = "this" };
 
 		var rootVar = EmitElement(gen, pageScope, root, isRoot: true);
 		if (rootVar is null)
@@ -583,8 +626,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 				continue;
 			}
 
-			// {x:Bind …}
-			if (ParseXBind(inner) is { } spec)
+			// {x:Bind …}, or {vysara:RootBind …}: x:Bind's grammar, its paths starting at the view's root
+			if ((ParseXBind(inner) ?? ParseRootBind(el, inner)) is { } spec)
 			{
 				if (spec.OutsideSubset)
 					gen.Report(UnsupportedMarkup, attr, value.Trim());
@@ -611,7 +654,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 				continue;
 			}
 
-			gen.Report(UnsupportedMarkup, attr, value.Trim());
+			ReportUnsupportedMarkup(gen, attr, inner);
 		}
 
 		// Child elements flow into the type's content property ([ContentProperty], else the name convention). A

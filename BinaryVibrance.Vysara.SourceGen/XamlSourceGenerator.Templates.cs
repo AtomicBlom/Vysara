@@ -398,11 +398,17 @@ partial class XamlSourceGenerator
 		// x:DataType types the item so the template's {x:Bind}s resolve; without it, an {x:Bind} inside diagnoses.
 		var dataType = ResolveTypeName(gen, templateEl, templateEl.Attribute(X + "DataType")?.Value);
 		var castLocal = dataType is null ? null : $"var __data = ({Fq(dataType)})__item!;";
+		// A template built on the page, or inside a template built there, takes the page as well as the item, so a
+		// {vysara:RootBind} in it starts at the view's root; it always does, so one added later under hot reload changes
+		// no factory's signature. One inside a ControlTemplate has no page to take.
+		var page = scope.PageExpr;
 		var method = EmitTemplateFactory(gen, templateEl, isControlTemplate: false,
-			paramDecl: "object? __item", castLocal: castLocal, dataRootExpr: "__data", dataRootType: dataType);
+			paramDecl: page is null ? "object? __item" : $"{gen.PageClass} __page, object? __item", castLocal: castLocal, dataRootExpr: "__data", dataRootType: dataType,
+			pageExpr: page is null ? null : "__page");
 		if (method is null)
 			return;
-		scope.Emit($"{ownerVar}.{targetProp} = new global::BinaryVibrance.Vysara.Controls.DataTemplate {{ Factory = {method} }};");
+		var factory = page is null ? method : $"__item => {method}({page}, __item)";
+		scope.Emit($"{ownerVar}.{targetProp} = new global::BinaryVibrance.Vysara.Controls.DataTemplate {{ Factory = {factory} }};");
 	}
 
 	// <X.ItemsPanel><ItemsPanelTemplate><SomePanel …/></ItemsPanelTemplate></X.ItemsPanel> → a static factory that builds
@@ -428,9 +434,9 @@ partial class XamlSourceGenerator
 	}
 
 	// Emit a static factory method that news the template subtree and returns its root as `returnType`, then return its
-	// name.
+	// name. `pageExpr` reaches the page inside it, where it takes one.
 	private static string? EmitTemplateFactory(Gen gen, XElement templateEl, bool isControlTemplate, string paramDecl, string? castLocal, string dataRootExpr, INamedTypeSymbol? dataRootType,
-		string returnType = "global::BinaryVibrance.Vysara.FrameworkElement")
+		string returnType = "global::BinaryVibrance.Vysara.FrameworkElement", string? pageExpr = null)
 	{
 		ReportTemplateMarkup(gen, templateEl, isControlTemplate);
 		var roots = TemplateRoots(templateEl);
@@ -451,6 +457,7 @@ partial class XamlSourceGenerator
 			IsControlTemplate = isControlTemplate,
 			DataRootExpr = dataRootExpr,
 			DataRootType = dataRootType,
+			PageExpr = pageExpr,
 			// The templated control is parented when its template is applied, so resources above it are reachable.
 			ResourceOwners = isControlTemplate ? [dataRootExpr] : [],
 		};
@@ -458,15 +465,21 @@ partial class XamlSourceGenerator
 		if (rootVar is null)
 			return null;
 
-		// A DataTemplate's live {x:Bind}s: a helper made for the element this call builds, holding the item and the
-		// elements it sets, kept with the root so it follows the item while the root is in a live tree.
+		// A DataTemplate's live bindings: a helper made for the element this call builds, holding the item, the page where a
+		// path starts there, and the elements it sets, kept with the root so it follows them while the root is in a live
+		// tree. A template with no x:DataType holds its item as an object: its live paths start at the page or a static
+		// member.
 		string? helper = null;
-		if (scope.TemplateBindings.Count > 0 && dataRootType is not null)
+		string? helperPage = null;
+		if (scope.TemplateBindings.Count > 0)
 		{
 			helper = method + "_Bindings";
-			var elements = string.Join(", ", scope.TemplateBindings.Select(static b => b.TargetVar).Distinct().Select(static v => $"_e_{v} = {v}"));
+			helperPage = scope.TemplateBindings.Any(static b => b.Tracked.Any(static p => p.FromPage)) ? gen.PageClass : null;
+			var initializers = scope.TemplateBindings.Select(static b => b.TargetVar).Distinct().Select(static v => $"_e_{v} = {v}");
+			if (helperPage is not null)
+				initializers = initializers.Prepend($"_page = {pageExpr}");
 			var bindings = NewName(gen, "__bindings");
-			scope.Emit($"var {bindings} = new {helper}({dataRootExpr}) {{ {elements} }};");
+			scope.Emit($"var {bindings} = new {helper}({(dataRootType is null ? "__item" : dataRootExpr)}) {{ {string.Join(", ", initializers)} }};");
 			scope.Emit($"{bindings}.Initialize();");
 			scope.Emit($"global::BinaryVibrance.Vysara.Controls.DataTemplate.SetBindings({rootVar}, {bindings});");
 		}
@@ -480,7 +493,7 @@ partial class XamlSourceGenerator
 		if (helper is not null)
 		{
 			gen.Methods.AppendLine();
-			gen.Methods.Append(BindingsClass(helper, Fq(dataRootType!), scope.TemplateBindings, template: true, "\t"));
+			gen.Methods.Append(BindingsClass(helper, dataRootType is null ? "object" : Fq(dataRootType), scope.TemplateBindings, template: true, "\t", helperPage));
 		}
 		return method;
 	}

@@ -1,13 +1,14 @@
 using System.Windows.Input;
 
 using BinaryVibrance.Vysara.Controls;
+using BinaryVibrance.Vysara.Drawing;
 
 namespace BinaryVibrance.Vysara.Tests;
 
 /// <summary>
 /// <see cref="ButtonBase.Command"/> / <see cref="ButtonBase.CommandParameter"/>: a click
 /// executes the command with the parameter, and while a command is set the button's <c>IsEnabled</c> tracks
-/// <see cref="ICommand.CanExecute"/>.
+/// <see cref="ICommand.CanExecute"/>, following <c>CanExecuteChanged</c> while the button is in a live tree.
 /// </summary>
 public sealed class CommandTests
 {
@@ -15,12 +16,17 @@ public sealed class CommandTests
 	{
 		public event EventHandler? CanExecuteChanged;
 
+		public int Listeners => CanExecuteChanged?.GetInvocationList().Length ?? 0;
+
 		public bool CanExecute(object? parameter) => canExecute?.Invoke(parameter) ?? true;
 
 		public void Execute(object? parameter) => execute(parameter);
 
 		public void RaiseCanExecuteChanged() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);
 	}
+
+	// A button in a live tree, which is when it follows its command.
+	private static (Button Button, UIRoot Root) Live(Button button) => (button, new UIRoot(new DrawListId(0)) { Content = button });
 
 	[Test]
 	public void Click_executes_the_command_with_the_parameter()
@@ -41,7 +47,7 @@ public sealed class CommandTests
 	{
 		var can = false;
 		var command = new RelayCommand(_ => { }, _ => can);
-		var button = new Button { Command = command };
+		var (button, _) = Live(new Button { Command = command });
 
 		button.IsEnabled.ShouldBeFalse();   // CanExecute was false when the command was assigned
 
@@ -58,7 +64,7 @@ public sealed class CommandTests
 	{
 		var can = true;
 		var command = new RelayCommand(_ => { }, _ => can);
-		var button = new Button { IsEnabled = false, Command = command };
+		var (button, _) = Live(new Button { IsEnabled = false, Command = command });
 
 		button.IsEnabled.ShouldBeFalse(); // the author's false, though the command can execute
 		can = false;
@@ -84,5 +90,67 @@ public sealed class CommandTests
 		button.PerformClick();
 
 		count.ShouldBe(0);
+	}
+
+	/// <summary>A button listens to its command only while it is in a live tree, so a command that outlives it, as a page's
+	/// view model's does the rows of a list, holds no button that has left; one joining a tree reads CanExecute again.</summary>
+	[Test]
+	public void A_button_follows_its_command_only_while_in_a_live_tree()
+	{
+		var can = true;
+		var command = new RelayCommand(_ => { }, _ => can);
+		var button = new Button { Command = command };
+		command.Listeners.ShouldBe(0);
+
+		can = false;
+		command.RaiseCanExecuteChanged();
+		button.IsEnabled.ShouldBeTrue(); // not live: not listening
+
+		var root = new UIRoot(new DrawListId(0)) { Content = button };
+		command.Listeners.ShouldBe(1);
+		button.IsEnabled.ShouldBeFalse(); // joining read CanExecute again
+
+		var other = new RelayCommand(_ => { });
+		button.Command = other;
+		command.Listeners.ShouldBe(0);
+		other.Listeners.ShouldBe(1);
+		button.IsEnabled.ShouldBeTrue();
+
+		root.Content = null;
+		other.Listeners.ShouldBe(0);
+	}
+
+	// A template's bindings that set the command the view holds when the row joins a tree, as a generated helper for
+	// {vysara:RootBind ViewModel.Command} does.
+	private sealed class CommandFromPage(Button button, Func<ICommand> held) : IDataTemplateBindings
+	{
+		public void Attach() => button.Command = held();
+
+		public void Detach() { }
+	}
+
+	/// <summary>When the button is a template's root, its bindings attach as it joins a tree, and may set a command the page
+	/// took up while the row was away: the button listens to that one, once, and lets it go when it leaves.</summary>
+	[Test]
+	public void A_command_set_as_its_template_root_joins_is_listened_to_once()
+	{
+		var first = new RelayCommand(_ => { });
+		var later = new RelayCommand(_ => { });
+		ICommand held = first;
+		var button = new Button { Command = first };
+		DataTemplate.SetBindings(button, new CommandFromPage(button, () => held));
+
+		var root = new UIRoot(new DrawListId(0)) { Content = button };
+		first.Listeners.ShouldBe(1);
+		root.Content = null;
+		first.Listeners.ShouldBe(0);
+
+		held = later;
+		root.Content = button;
+		first.Listeners.ShouldBe(0);
+		later.Listeners.ShouldBe(1);
+
+		root.Content = null;
+		later.Listeners.ShouldBe(0);
 	}
 }

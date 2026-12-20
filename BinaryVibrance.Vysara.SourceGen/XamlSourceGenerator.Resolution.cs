@@ -105,10 +105,10 @@ partial class XamlSourceGenerator
 		{
 			if (attr.IsNamespaceDeclaration || attr.Name.Namespace == X)
 				continue;
-			// An {x:Bind} on any property, an attached one included (a vysara: one too), is pushed into the element later,
-			// through a field. Foreign and design-time attributes are skipped, so they make none.
+			// An {x:Bind} or a {vysara:RootBind} on any property, an attached one included (a vysara: one too), is pushed into
+			// the element later, through a field. Foreign and design-time attributes are skipped, so they make none.
 			if ((attr.Name.Namespace == XNamespace.None || attr.Name.Namespace == ExtensionNs)
-				&& IsMarkup(attr.Value, out var inner) && inner.TrimStart().StartsWith("x:Bind"))
+				&& IsMarkup(attr.Value, out var inner) && (inner.TrimStart().StartsWith("x:Bind") || ParseRootBind(el, inner) is not null))
 				return true;
 			if (attr.Name.Namespace != XNamespace.None || attr.Name.LocalName.Contains('.'))
 				continue;
@@ -159,6 +159,8 @@ partial class XamlSourceGenerator
 		public string? TargetNull { get; set; }
 		public bool OutsideSubset { get; set; }
 		public string? Error { get; set; }
+		// A {vysara:RootBind}: its paths start at the view's root, the x:Class instance, even inside a DataTemplate.
+		public bool FromRoot { get; set; }
 	}
 
 	// A path as an {x:Bind} writes it: members read from the binding's root (ViewModel.Name), or, where Owner is set, from
@@ -187,8 +189,44 @@ partial class XamlSourceGenerator
 		var rest = text.Substring("x:Bind".Length);
 		if (rest.Length > 0 && !char.IsWhiteSpace(rest[0]) && rest[0] != ',')
 			return null;
+		return ParseBindBody(rest, new XBindSpec());
+	}
 
-		var spec = new XBindSpec();
+	// Parse "prefix:RootBind [path | prefix:Type.Method(path, …)][, Mode=…][, FallbackValue=X][, TargetNullValue=Y]", where
+	// `prefix` is mapped to Vysara's extension namespace where `el` is: {x:Bind}'s grammar and defaults, its paths starting
+	// at the view's root rather than at a template's item. Null when `inner` is not one.
+	private static XBindSpec? ParseRootBind(XElement el, string inner) =>
+		ExtensionMarkup(el, inner, out var rest) == "RootBind" ? ParseBindBody(rest, new XBindSpec { FromRoot = true }) : null;
+
+	// The name of the markup extension `inner` starts with, where its prefix is mapped to Vysara's extension namespace on
+	// `el` ("RootBind" for {vysara:RootBind ViewModel.Save}), and `rest`, what follows the name; null where it is not one.
+	private static string? ExtensionMarkup(XElement el, string inner, out string rest)
+	{
+		rest = "";
+		var text = inner.Trim();
+		var end = 0;
+		while (end < text.Length && !char.IsWhiteSpace(text[end]) && text[end] != ',')
+			end++;
+		var colon = text.IndexOf(':');
+		if (colon <= 0 || colon >= end || !IsIdentifier(text.Substring(0, colon)) || el.GetNamespaceOfPrefix(text.Substring(0, colon)) != ExtensionNs)
+			return null;
+		rest = text.Substring(end);
+		return text.Substring(colon + 1, end - colon - 1);
+	}
+
+	// Markup the generator doesn't build: a name Vysara's extension namespace doesn't hold ({vysara:Bind …}) is VYSARA022,
+	// as an element or attached property it doesn't hold is; anything else is VYSARA007.
+	private static void ReportUnsupportedMarkup(Gen gen, XAttribute attr, string inner)
+	{
+		if (ExtensionMarkup(attr.Parent!, inner, out _) is { } name)
+			gen.Report(UnknownExtensionMember, attr, name);
+		else
+			gen.Report(UnsupportedMarkup, attr, attr.Value.Trim());
+	}
+
+	// What follows an {x:Bind}'s or a {vysara:RootBind}'s name, parsed into `spec`.
+	private static XBindSpec ParseBindBody(string rest, XBindSpec spec)
+	{
 		if (SplitTopLevel(rest) is not { } parts)
 		{
 			spec.Error = "its parentheses don't match";
@@ -652,7 +690,7 @@ partial class XamlSourceGenerator
 		}
 
 		var valueType = setter.Parameters[1].Type;
-		if (IsMarkup(attr.Value, out var bound) && ParseXBind(bound) is { } spec)
+		if (IsMarkup(attr.Value, out var bound) && (ParseXBind(bound) ?? ParseRootBind(attr.Parent!, bound)) is { } spec)
 		{
 			if (spec.OutsideSubset)
 				gen.Report(UnsupportedMarkup, attr, attr.Value.Trim());
@@ -662,12 +700,13 @@ partial class XamlSourceGenerator
 				EmitXBind(gen, scope, attr, targetVar, targetType, new BindTarget(local, valueType, setter, $"{Fq(owner!)}.{setter.Name}"), spec);
 			return;
 		}
+
 		string? code;
 		if (!IsMarkup(attr.Value, out var inner))
 			code = ConvertOrReport(gen, attr, valueType, attr.Value, local);
 		else if (!TryMarkupValue(gen, scope, attr, targetVar, inner, valueType, local, out code))
 		{
-			gen.Report(UnsupportedMarkup, attr, attr.Value.Trim());
+			ReportUnsupportedMarkup(gen, attr, inner);
 			return;
 		}
 		if (code is not null)

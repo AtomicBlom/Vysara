@@ -11,15 +11,25 @@ partial class XamlSourceGenerator
 	private const string Visible = "global::BinaryVibrance.Vysara.Visibility.Visible";
 	private const string Collapsed = "global::BinaryVibrance.Vysara.Visibility.Collapsed";
 
-	// --- Resolving one {x:Bind} ---
-
-	// One {x:Bind} on `prop` of the element `targetVar` (of `targetType`): resolved against its root (the page, a
-	// DataTemplate's item, or a ControlTemplate's templated control), checked each way it flows, then handed on. On the page
-	// it joins the page's bindings (OneTime ones assigned in InitializeComponent, the rest tracked by the _Bindings helper);
-	// in a template a OneTime one is assigned in the factory, and a OneWay or TwoWay one in a DataTemplate is tracked by the
-	// template's own helper, one per realized element.
+	// One {x:Bind} on `prop` of the element `targetVar` (of `targetType`), or one {vysara:RootBind}: resolved against its
+	// root (the page, a DataTemplate's item, or a ControlTemplate's templated control; a RootBind's is the view's root
+	// wherever it is), checked each way it flows, then handed on. On the page it joins the page's bindings (OneTime ones
+	// assigned in InitializeComponent, the rest tracked by the _Bindings helper); in a template a OneTime one is assigned in
+	// the factory, and a OneWay or TwoWay one in a DataTemplate, or a RootBind there, is tracked by the template's own
+	// helper, one per realized element.
 	private static void EmitXBind(Gen gen, Scope scope, XAttribute attr, string targetVar, INamedTypeSymbol targetType, BindTarget prop, XBindSpec spec)
 	{
+		if (spec.FromRoot && scope.PageExpr is null)
+		{
+			if (attr.Parent?.Ancestors().FirstOrDefault(static a => a.Name.LocalName is "ControlTemplate" or "ItemsPanelTemplate")?.Name.LocalName == "ItemsPanelTemplate")
+				gen.Report(OutsideSubset, attr, "{vysara:RootBind} in an ItemsPanelTemplate",
+					" (an ItemsPanelTemplate builds its panel with no view's root to start at; give the panel its values directly)");
+			else
+				gen.Report(OutsideSubset, attr, "{vysara:RootBind} in a ControlTemplate",
+					" (a ControlTemplate is shared by every control it is applied to, and has no view's root to start at; follow the templated control with {TemplateBinding} or {x:Bind})");
+			return;
+		}
+
 		// FallbackValue / TargetNullValue are values of the property, converted like any other.
 		var fallbackCode = spec.Fallback is null ? null : ConvertOrReport(gen, attr, prop.Type, spec.Fallback, $"{prop.Name} FallbackValue", prop.Member);
 		var targetNullCode = spec.TargetNull is null ? null : ConvertOrReport(gen, attr, prop.Type, spec.TargetNull, $"{prop.Name} TargetNullValue", prop.Member);
@@ -38,52 +48,104 @@ partial class XamlSourceGenerator
 			return;
 		}
 
-		// The root a path starts from, and the expression that reaches it where the binding is first assigned.
-		var rootType = scope.IsTemplate ? scope.DataRootType : gen.PageType;
-		var rootName = scope.IsTemplate ? "the template data type (set x:DataType)" : gen.PageType?.ToDisplayString() ?? "the page";
-		var rootExpr = !scope.IsTemplate ? "this" : scope.IsControlTemplate || rootType is not null ? scope.DataRootExpr : "__item";
+		// The root a path starts from, and the expression that reaches it where the binding is first assigned. A RootBind
+		// starts at the view's root even in a DataTemplate, which reaches it through the page its factory was given.
+		var fromItem = scope.IsTemplate && !spec.FromRoot;
+		var fromPage = scope.IsTemplate && spec.FromRoot;
+		var rootType = fromItem ? scope.DataRootType : gen.PageType;
+		var rootName = fromItem ? "the template data type (set x:DataType)" : gen.PageType?.ToDisplayString() ?? "the page";
+		var rootExpr = !scope.IsTemplate ? "this" : scope.IsControlTemplate || scope.DataRootType is not null ? scope.DataRootExpr : "__item";
 
 		var bind = spec.Function is not null
-			? ResolveFunctionBind(gen, attr, targetVar, targetType, prop, spec, rootType, rootName)
-			: ResolvePathBind(gen, scope, attr, targetVar, targetType, prop, spec, rootType, rootName);
+			? ResolveFunctionBind(gen, attr, targetVar, targetType, prop, spec, rootType, rootName, fromPage)
+			: ResolvePathBind(gen, scope, attr, targetVar, targetType, prop, spec, rootType, rootName, fromPage);
 		if (bind is null)
 			return;
+		// Vysara's elements raise no PropertyChanged for their dependency properties, so a RootBind that would follow one
+		// through a named element is reported rather than read once.
+		if (spec.FromRoot && bind.OneWay && bind.Tracked.Select(p => FollowedElementProperty(gen, p)).FirstOrDefault(static f => f is not null) is { } followed)
+		{
+			gen.Report(OutsideSubset, attr, $"Following {followed}, a dependency property of an element, with Mode={(spec.TwoWay ? "TwoWay" : "OneWay")}",
+				" (an element raises no PropertyChanged for it; read it once with Mode=OneTime, or bind to a view model)");
+			return;
+		}
 		bind.FallbackValue = fallbackCode;
 		bind.TargetNullValue = targetNullCode;
 		if (scope.IsControlTemplate)
 			ResolveTemplateRung(gen, attr, targetType, prop, bind);
-
-		if (!scope.IsTemplate)
-			gen.Bindings.Add(bind);
-		else if (!bind.OneWay)
-			scope.Emit(AssignStatement(bind, rootExpr, targetVar));
-		else
-			scope.TemplateBindings.Add(bind);
+		AddBind(gen, scope, targetVar, bind, rootExpr);
 	}
 
-	// A path binding: the path read from the root, or the root itself where there is no path (a template's item).
+	// Where a resolved binding goes: on the page, among the page's bindings; in a template, assigned once in the factory
+	// (OneTime), or tracked by the template's helper, one per element it builds (OneWay, TwoWay). A OneTime
+	// {vysara:RootBind} goes to the helper too, which reads it when the element is built and again whenever it joins a live
+	// tree without following it: a row built while the page is still being built (an items control given its items by a
+	// {StaticResource}) finds the elements declared below it unset, and one built before the page's constructor has
+	// finished finds what the constructor sets after InitializeComponent unset, and would keep what it found. `rootExpr`
+	// reaches the template's root in the factory.
+	private static void AddBind(Gen gen, Scope scope, string targetVar, Bind bind, string rootExpr)
+	{
+		if (!scope.IsTemplate)
+			gen.Bindings.Add(bind);
+		else if (bind.OneWay || bind.Tracked.Any(static p => p.FromPage))
+			scope.TemplateBindings.Add(bind);
+		else
+			scope.Emit(AssignStatement(bind, rootExpr, targetVar, scope.PageExpr));
+	}
+
+	// The first member along a path from the view's root (or from a static member) that is a dependency property of an
+	// element, "Owner.Member", or null. Vysara's elements raise no PropertyChanged, so a OneWay binding can't follow one: a
+	// {vysara:RootBind} reports it rather than read it once, where WinUI's {x:Bind} would follow it.
+	private static string? FollowedElementProperty(Gen gen, BindPath path)
+	{
+		if (gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.DependencyObject") is not { } dependencyObject)
+			return null;
+		var notifying = gen.Compilation.GetTypeByMetadataName("System.ComponentModel.INotifyPropertyChanged");
+		for (var i = 0; i < path.Length; i++)
+		{
+			if ((i == 0 ? path.StaticOwner ?? gen.PageType : path.ResultTypes[i - 1]) is not INamedTypeSymbol owner || !IsAssignableTo(owner, dependencyObject)
+				|| (notifying is not null && owner.AllInterfaces.Contains(notifying, SymbolEqualityComparer.Default)))
+				continue;
+			if (FindDependencyProperty(owner, path.Segments[i]) is not null)
+				return $"{owner.Name}.{path.Segments[i]}";
+		}
+		return null;
+	}
+
+	// A path binding: the path read from the root, or the root itself where there is no path (a template's item, or a
+	// RootBind's view). `fromPage`: the root is the view a template reaches through its page, not the template's item.
 	private static Bind? ResolvePathBind(Gen gen, Scope scope, XAttribute attr, string targetVar, INamedTypeSymbol targetType, BindTarget prop,
-		XBindSpec spec, INamedTypeSymbol? rootType, string rootName)
+		XBindSpec spec, INamedTypeSymbol? rootType, string rootName, bool fromPage)
 	{
 		BindPath path;
 		ITypeSymbol leafType;
 		if (spec.Path.Length == 0)
 		{
-			if (!scope.IsTemplate)
+			if (!scope.IsTemplate && !spec.FromRoot)
 			{
 				gen.Report(BadXBind, attr, attr.Value.Trim(), "an {x:Bind} with no path binds a template's item; on a page, name a path");
 				return null;
 			}
-			path = new BindPath([], []);
+			path = new BindPath([], []) { FromPage = fromPage };
 			leafType = (ITypeSymbol?)rootType ?? gen.Compilation.ObjectType;
 		}
 		else
 		{
-			if (ResolveBindPath(gen, attr, rootType, rootName, spec.Path) is not { } resolved)
+			if (ResolveBindPath(gen, attr, rootType, rootName, spec.Path, spec.FromRoot, fromPage) is not { } resolved)
 				return null;
 			path = resolved;
 			leafType = path.Leaf;
 		}
+		return PathBind(gen, attr, targetVar, targetType, prop, spec.OneWay, spec.TwoWay, path, leafType, rootType,
+			spec.FromRoot ? "the view's root itself" : "a template's item itself");
+	}
+
+	// A path binding once its path is resolved, `leafType` being what it reads (the root's type where it has no path):
+	// checked for the property it sets, and for TwoWay, for writing back to the path's leaf, a member of `rootType` where
+	// the path is one member long. `itself` names what a path with no members reads, which has nothing to write back to.
+	private static Bind? PathBind(Gen gen, XAttribute attr, string targetVar, INamedTypeSymbol targetType, BindTarget prop, bool oneWay, bool twoWay,
+		BindPath path, ITypeSymbol leafType, INamedTypeSymbol? rootType, string itself)
+	{
 		if (!ForwardConversion(gen, attr, prop, leafType, out var toVisibility))
 			return null;
 
@@ -96,15 +158,15 @@ partial class XamlSourceGenerator
 			Path = path,
 			LeafType = leafType,
 			// The item itself is fixed for its element's life, so a binding to it is read once whatever its Mode.
-			OneWay = spec.OneWay && path.Length > 0,
+			OneWay = oneWay && path.Length > 0,
 			ToVisibility = toVisibility,
 		};
-		if (!spec.TwoWay)
+		if (!twoWay)
 			return bind;
 
 		// TwoWay: the control's {Prop}Changed writes the value back to the path's leaf, converted for it. What can't be
 		// written back is an error whether or not the control has the event; a control without one is read OneWay.
-		var reason = path.Length == 0 ? "a template's item itself has no path to write to"
+		var reason = path.Length == 0 ? $"{itself} has no path to write to"
 			: toVisibility ? "a Visibility does not convert back to a bool"
 			: WriteBackFormat(gen, prop.Type, leafType) is not { } format ? $"a {prop.Type.ToDisplayString()} does not convert to the source's {leafType.ToDisplayString()}"
 			: !IsWritable(path.Length == 1 ? path.StaticOwner ?? rootType : path.ResultTypes[path.Length - 2], path.Segments[path.Length - 1]) ? $"'{path.Segments[path.Length - 1]}' has no setter"
@@ -125,9 +187,10 @@ partial class XamlSourceGenerator
 	}
 
 	// A function binding: a static method, named through its type's xmlns prefix, called with the values of its argument
-	// paths, each read from the binding's root. OneTime or OneWay; it has nothing to write a TwoWay value back to.
+	// paths, each read from the binding's root (through a template's page where `fromPage`). OneTime or OneWay; it has
+	// nothing to write a TwoWay value back to.
 	private static Bind? ResolveFunctionBind(Gen gen, XAttribute attr, string targetVar, INamedTypeSymbol targetType, BindTarget prop,
-		XBindSpec spec, INamedTypeSymbol? rootType, string rootName)
+		XBindSpec spec, INamedTypeSymbol? rootType, string rootName, bool fromPage)
 	{
 		var function = spec.Function!;
 		if (spec.TwoWay)
@@ -147,7 +210,7 @@ partial class XamlSourceGenerator
 		var arguments = new BindPath[spec.Arguments.Count];
 		for (var i = 0; i < arguments.Length; i++)
 		{
-			if (ResolveBindPath(gen, attr, rootType, rootName, spec.Arguments[i]) is not { } argument)
+			if (ResolveBindPath(gen, attr, rootType, rootName, spec.Arguments[i], spec.FromRoot, fromPage) is not { } argument)
 				return null;
 			arguments[i] = argument;
 		}
@@ -196,13 +259,20 @@ partial class XamlSourceGenerator
 	// A binding's path, or a function's argument path, resolved: read from the binding's root (`rootType`, named `rootName`
 	// in a diagnostic), or, as WinUI's x:Bind takes it, from a static property or field of the type its xmlns prefix names
 	// (local:Settings.Current.Name), which needs no root, so it reads the same on a page and in any template. The members
-	// after the first are read from what it holds, as a root's are. Reports and returns null where it does not resolve.
-	private static BindPath? ResolveBindPath(Gen gen, XAttribute attr, INamedTypeSymbol? rootType, string rootName, PathSpec spec)
+	// after the first are read from what it holds, as a root's are. A {vysara:RootBind}'s path (`fromRoot`) may also start
+	// at a named element of the view, whose field the view's generated class declares; `fromPage`, a template reaches its
+	// root through the page its factory was given. Reports and returns null where it does not resolve.
+	private static BindPath? ResolveBindPath(Gen gen, XAttribute attr, INamedTypeSymbol? rootType, string rootName, PathSpec spec,
+		bool fromRoot = false, bool fromPage = false)
 	{
 		if (spec.Owner is null)
 		{
 			if (TryResolvePath(rootType, spec.Segments, out var resultTypes, out _))
-				return new BindPath(spec.Segments, resultTypes);
+				return new BindPath(spec.Segments, resultTypes) { FromPage = fromPage };
+			ITypeSymbol[] after = [];
+			if (fromRoot && gen.PageNames.TryGetValue(spec.Segments[0], out var element)
+				&& (spec.Length == 1 || TryResolvePath(element, spec.Segments.Skip(1).ToArray(), out after, out _)))
+				return new BindPath(spec.Segments, [element, .. after]) { FromPage = fromPage };
 			gen.Report(BindPathUnresolved, attr, spec.ToString(), rootName);
 			return null;
 		}
@@ -317,14 +387,15 @@ partial class XamlSourceGenerator
 
 	// --- The code that pushes a binding's value ---
 
-	// The statement that pushes the binding's value, read from `root`, into `target`'s property: an expression statement,
-	// or a block where it needs locals of its own, so statements side by side never share one.
-	private static string AssignStatement(Bind b, string root, string target)
+	// The statement that pushes the binding's value, read from `root` (or from `page`, for a template's path from the page),
+	// into `target`'s property: an expression statement, or a block where it needs locals of its own, so statements side by
+	// side never share one.
+	private static string AssignStatement(Bind b, string root, string target, string? page = null)
 	{
 		if (b.Function is { } function)
-			return FunctionStatement(b, function, root, target);
+			return FunctionStatement(b, function, root, target, page);
 
-		var read = PathRead(root, b.Path!, b.Path!.Length);
+		var read = PathRead(root, b.Path!, b.Path!.Length, page);
 		if (!b.ToVisibility)
 			return Set(b, target, CoalesceRead(read, b.LeafType, b.FallbackValue, b.TargetNullValue));
 		if (!read.Contains("?.") && NullableUnderlying(b.LeafType) is null)
@@ -376,7 +447,7 @@ partial class XamlSourceGenerator
 	// A function binding's push: each argument read from `root`; where an argument's path passes through an object that
 	// may be null, the call waits for it, and the target takes the FallbackValue meanwhile (or keeps what it shows), as
 	// WinUI's x:Bind does.
-	private static string FunctionStatement(Bind b, IMethodSymbol function, string root, string target)
+	private static string FunctionStatement(Bind b, IMethodSymbol function, string root, string target, string? page)
 	{
 		var checks = new List<string>();
 		var args = new List<string>();
@@ -385,10 +456,10 @@ partial class XamlSourceGenerator
 			var arg = b.Arguments[k];
 			if (arg.Length == 1)
 			{
-				args.Add($"{arg.Root(root)}.{arg.Segments[0]}");
+				args.Add($"{arg.Root(root, page)}.{arg.Segments[0]}");
 				continue;
 			}
-			var owner = PathRead(root, arg, arg.Length - 1);
+			var owner = PathRead(root, arg, arg.Length - 1, page);
 			if (owner.Contains("?.") || arg.ResultTypes[arg.Length - 2].IsReferenceType)
 			{
 				checks.Add($"{owner} is {{ }} __a{k}");
@@ -409,12 +480,12 @@ partial class XamlSourceGenerator
 		return $"{{ if ({string.Join(" && ", checks)}) {assign}{otherwise} }}";
 	}
 
-	// The first `count` segments of `path` read from `root`, or from the path's static owner where it starts at one, each
-	// reference-typed member read null-conditionally so a null
-	// anywhere up the chain yields null rather than throwing.
-	private static string PathRead(string root, BindPath path, int count)
+	// The first `count` segments of `path` read from `root`, or from the path's static owner where it starts at one, or
+	// from `page` where it starts at the page, each reference-typed member read null-conditionally so a null anywhere up
+	// the chain yields null rather than throwing.
+	private static string PathRead(string root, BindPath path, int count, string? page = null)
 	{
-		var sb = new StringBuilder(path.Root(root));
+		var sb = new StringBuilder(path.Root(root, page));
 		for (var i = 0; i < count; i++)
 			sb.Append(i == 0 || !path.ResultTypes[i - 1].IsReferenceType ? "." : "?.").Append(path.Segments[i]);
 		return sb.ToString();
@@ -424,14 +495,14 @@ partial class XamlSourceGenerator
 	// the path's leaf. Where the leaf's owner is reference-typed the chain to it is read null-conditionally and the write
 	// guarded (a null intermediate is no write rather than an NRE); a value-typed owner is assigned in place, since writing
 	// a copy would not reach the source.
-	private static string WriteBack(Bind b, string controlValue)
+	private static string WriteBack(Bind b, string controlValue, string? page)
 	{
 		var path = b.Path!;
 		var rhs = b.WriteBack.Replace("{0}", controlValue);
 		var leaf = path.Segments[path.Length - 1];
 		if (path.Length > 1 && path.ResultTypes[path.Length - 2].IsReferenceType)
-			return $"if ({PathRead("_root", path, path.Length - 1)} is {{ }} __o) __o.{leaf} = {rhs};";
-		var sb = new StringBuilder(path.Root("_root"));
+			return $"if ({PathRead("_root", path, path.Length - 1, page)} is {{ }} __o) __o.{leaf} = {rhs};";
+		var sb = new StringBuilder(path.Root("_root", page));
 		foreach (var segment in path.Segments)
 			sb.Append('.').Append(segment);
 		return $"{sb} = {rhs};";
@@ -463,11 +534,21 @@ partial class XamlSourceGenerator
 	// A binding helper class, at `indent`: it pushes each binding's value (Update), wires each TwoWay binding's control back
 	// to its source, and tracks INotifyPropertyChanged along every path, so a change to a leaf updates the bindings reading
 	// it and a change to an intermediate rewires and refreshes them all. The page's subscribes as it is initialized; a
-	// template's (`template`) only while its element is in a live tree (IDataTemplateBindings.Attach / Detach).
-	private static string BindingsClass(string className, string rootType, List<Bind> binds, bool template, string indent)
+	// template's (`template`) only while its element is in a live tree (IDataTemplateBindings.Attach / Detach). A
+	// template's helper whose paths start at the page too (`pageType`) keeps the page beside the item, and follows the
+	// objects along those paths as it follows the item's, while its element is in a live tree, so a page or view model that
+	// outlives the element holds none of it once it has left. Its OneTime bindings from the page it reads as it is
+	// initialized and again whenever its element joins a live tree, with the rest in markup order (ReadAll), and follows
+	// nothing for them.
+	private static string BindingsClass(string className, string rootType, List<Bind> binds, bool template, string indent, string? pageType = null)
 	{
 		var sb = new StringBuilder();
 		void Line(string text = "") => sb.AppendLine(text.Length == 0 ? "" : indent + text);
+		var page = pageType is null ? null : "_page";
+		// A template's OneTime bindings, which start at the page (AddBind), are read when the element is built and again
+		// whenever it joins a live tree (ReadAll), and never followed; every other binding here is followed.
+		var followed = Enumerable.Range(0, binds.Count).Where(i => binds[i].OneWay).ToList();
+		var once = Enumerable.Range(0, binds.Count).Where(i => !binds[i].OneWay).ToList();
 
 		Line(template
 			? $"private sealed class {className} : global::BinaryVibrance.Vysara.Controls.IDataTemplateBindings"
@@ -476,10 +557,13 @@ partial class XamlSourceGenerator
 		Line($"\tprivate readonly {rootType} _root;");
 		Line("\tprivate readonly global::System.Collections.Generic.List<global::System.ComponentModel.INotifyPropertyChanged> _tracked = new();");
 		var targets = binds.GroupBy(static b => b.TargetVar).Select(static g => g.First()).ToList();
-		// A template's elements are handed over by an object initializer, not the constructor, so a binding added to the
-		// template under hot reload adds a field rather than changing a signature, which the runtime can't apply live.
+		// A template's elements, and the page, are handed over by an object initializer, not the constructor, so a binding
+		// added to the template under hot reload adds a field rather than changing a signature, which the runtime can't
+		// apply live.
 		if (template)
 		{
+			if (pageType is not null)
+				Line($"\tinternal {pageType} _page = null!;");
 			foreach (var t in targets)
 				Line($"\tinternal {Fq(t.TargetElementType)} _e_{t.TargetVar} = null!;");
 		}
@@ -505,7 +589,7 @@ partial class XamlSourceGenerator
 		}
 		if (!template)
 			Line("\t\tSubscribe();");
-		Line("\t\tUpdate();");
+		Line(once.Count > 0 ? "\t\tReadAll();" : "\t\tUpdate();");
 		Line("\t}");
 		Line();
 		if (template)
@@ -513,7 +597,7 @@ partial class XamlSourceGenerator
 			Line("\tpublic void Attach()");
 			Line("\t{");
 			Line("\t\tSubscribe();");
-			Line("\t\tUpdate();");
+			Line(once.Count > 0 ? "\t\tReadAll();" : "\t\tUpdate();");
 			Line("\t}");
 			Line();
 			Line("\tpublic void Detach() => StopTracking();");
@@ -523,7 +607,7 @@ partial class XamlSourceGenerator
 		// Update_N pushes one value; a TwoWay one inside its guard, so the control's change event doesn't write it back.
 		for (var i = 0; i < binds.Count; i++)
 		{
-			var assign = AssignStatement(binds[i], "_root", HelperTarget(binds[i], template));
+			var assign = AssignStatement(binds[i], "_root", HelperTarget(binds[i], template), page);
 			if (!binds[i].TwoWay)
 			{
 				Line($"\tprivate void Update_{i}() {{ {assign} }}");
@@ -539,10 +623,22 @@ partial class XamlSourceGenerator
 		}
 		Line("\tpublic void Update()");
 		Line("\t{");
-		for (var i = 0; i < binds.Count; i++)
+		foreach (var i in followed)
 			Line($"\t\tUpdate_{i}();");
 		Line("\t}");
 		Line();
+		// A template's OneTime bindings are read with the rest, in the order the markup gives them, as the element is built
+		// and as it joins a live tree, so a row's ItemsSource from the view arrives before the SelectedIndex that picks
+		// among its items.
+		if (once.Count > 0)
+		{
+			Line("\tprivate void ReadAll()");
+			Line("\t{");
+			for (var i = 0; i < binds.Count; i++)
+				Line($"\t\tUpdate_{i}();");
+			Line("\t}");
+			Line();
+		}
 
 		// The reverse wire: the control's value into the source; then the source read again and shown, so a source that
 		// refuses or coerces the value (a choice that can't be unselected, a clamp) is shown as it is. The source's own
@@ -556,24 +652,29 @@ partial class XamlSourceGenerator
 			Line("\t{");
 			Line($"\t\tif (_updating_{i}) return;");
 			Line($"\t\t_updating_{i} = true;");
-			Line($"\t\ttry {{ {WriteBack(b, $"{HelperTarget(b, template)}.{b.TargetProp}")} }}");
+			Line($"\t\ttry {{ {WriteBack(b, $"{HelperTarget(b, template)}.{b.TargetProp}", page)} }}");
 			Line($"\t\tfinally {{ _updating_{i} = false; }}");
 			Line($"\t\tUpdate_{i}();");
 			Line("\t}");
 			Line();
 		}
 
-		// Subscribe to each distinct INPC source: the root, plus every object up each path (the owner of each segment
-		// after the first). Each owner is read null-conditionally through its reference-typed parents, so a null
-		// intermediate is a null source that Track() skips rather than throwing.
-		var trackExprs = new List<string> { "_root" };
-		foreach (var b in binds)
+		// Subscribe to each distinct INPC source: the root (and the page, for a template whose paths start there too), plus
+		// every object up each path (the owner of each segment after the first). Each owner is read null-conditionally
+		// through its reference-typed parents, so a null intermediate is a null source that Track() skips rather than
+		// throwing.
+		var trackExprs = new List<string>();
+		if (followed.Count > 0)
+			trackExprs.Add("_root");
+		if (page is not null && followed.Any(i => binds[i].Tracked.Any(static p => p.FromPage)))
+			trackExprs.Add(page);
+		foreach (var b in followed.Select(i => binds[i]))
 		{
 			foreach (var path in b.Tracked)
 			{
 				for (var depth = 1; depth < path.Length; depth++)
 				{
-					var owner = PathRead("_root", path, depth);
+					var owner = PathRead("_root", path, depth, page);
 					if (!trackExprs.Contains(owner))
 						trackExprs.Add(owner);
 				}
@@ -601,7 +702,7 @@ partial class XamlSourceGenerator
 		// A change to a segment before any path's leaf swaps an object the paths read through, so it rewires (Subscribe)
 		// and refreshes everything; a change to a leaf updates the bindings that read it.
 		var intermediateNames = new HashSet<string>();
-		foreach (var b in binds)
+		foreach (var b in followed.Select(i => binds[i]))
 		{
 			foreach (var path in b.Tracked)
 			{
@@ -610,7 +711,7 @@ partial class XamlSourceGenerator
 			}
 		}
 		var leafUpdates = new Dictionary<string, List<int>>();
-		for (var i = 0; i < binds.Count; i++)
+		foreach (var i in followed)
 		{
 			foreach (var path in binds[i].Tracked)
 			{

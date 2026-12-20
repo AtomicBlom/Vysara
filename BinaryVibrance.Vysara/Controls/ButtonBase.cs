@@ -19,7 +19,7 @@ public abstract class ButtonBase : ContentControl
 
 	public static readonly DependencyProperty<ButtonBase, ICommand?> CommandProperty =
 		DependencyProperty.Register(nameof(Command),
-			new PropertyMetadata<ButtonBase, ICommand?> { PropertyChanged = static (b, old, @new) => b.OnCommandChanged(old, @new) });
+			new PropertyMetadata<ButtonBase, ICommand?> { PropertyChanged = static (b, _, @new) => b.OnCommandChanged(@new) });
 
 	public static readonly DependencyProperty<ButtonBase, object?> CommandParameterProperty =
 		DependencyProperty.Register(nameof(CommandParameter),
@@ -76,13 +76,37 @@ public abstract class ButtonBase : ContentControl
 			command.Execute(CommandParameter);
 	}
 
-	private void OnCommandChanged(ICommand? oldCommand, ICommand? newCommand)
+	// The button listens to its command's CanExecuteChanged only while it is in a live tree, so a command that outlives
+	// it, one a page's view model gives every row of a list, holds no button a list has dropped. It reads CanExecute
+	// again when the command or its parameter changes, and when it joins a tree, which catches up on what it missed.
+	// Which command it listens to is kept, rather than inferred from when it is told, because the command can change
+	// while it is joining: a template's bindings, attached by the base call when the button is the template's root, set
+	// the command a page's view model holds now.
+	private ICommand? _listening;
+
+	private void OnCommandChanged(ICommand? newCommand)
 	{
-		if (oldCommand is not null)
-			oldCommand.CanExecuteChanged -= OnCanExecuteChanged;
-		if (newCommand is not null)
-			newCommand.CanExecuteChanged += OnCanExecuteChanged;
+		Listen(AttachedRoot is null ? null : newCommand);
 		UpdateCanExecute();
+	}
+
+	private protected override void OnLiveTreeChanged(bool attached)
+	{
+		base.OnLiveTreeChanged(attached);
+		Listen(attached ? Command : null);
+		if (attached && Command is not null)
+			UpdateCanExecute();
+	}
+
+	private void Listen(ICommand? command)
+	{
+		if (ReferenceEquals(_listening, command))
+			return;
+		if (_listening is not null)
+			_listening.CanExecuteChanged -= OnCanExecuteChanged;
+		_listening = command;
+		if (command is not null)
+			command.CanExecuteChanged += OnCanExecuteChanged;
 	}
 
 	private void OnCanExecuteChanged(object? sender, EventArgs e) => UpdateCanExecute();
