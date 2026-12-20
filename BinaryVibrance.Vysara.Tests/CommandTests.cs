@@ -120,8 +120,8 @@ public sealed class CommandTests
 		other.Listeners.ShouldBe(0);
 	}
 
-	// A template's bindings that set the command the page holds when the row joins a tree, as a generated helper for
-	// {Binding ElementName=Root, Path=ViewModel.Command} does.
+	// A template's bindings that set the command the view holds when the row joins a tree, as a generated helper for
+	// {vysara:RootBind ViewModel.Command} does.
 	private sealed class CommandFromPage(Button button, Func<ICommand> held) : IDataTemplateBindings
 	{
 		public void Attach() => button.Command = held();

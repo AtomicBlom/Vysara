@@ -341,7 +341,7 @@ public sealed class TemplateGeneratorTests
 
 		result.DiagnosticIds().ShouldBeEmpty();
 		code.ShouldContain("private static global::BinaryVibrance.Vysara.FrameworkElement __Template");
-		// The factory takes the page that builds it as well as the item, for a {Binding ElementName=…} to start at.
+		// The factory takes the view that builds it as well as the item, for a {vysara:RootBind} to start at.
 		code.ShouldContain("(global::Demo.V __page, object? __item)");
 		code.ShouldContain("var __data = (global::Demo.Widget)__item!;");
 		code.ShouldContain("new global::BinaryVibrance.Vysara.Controls.DataTemplate { Factory = __item => __Template");

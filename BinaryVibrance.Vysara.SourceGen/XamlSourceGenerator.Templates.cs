@@ -399,7 +399,7 @@ partial class XamlSourceGenerator
 		var dataType = ResolveTypeName(gen, templateEl, templateEl.Attribute(X + "DataType")?.Value);
 		var castLocal = dataType is null ? null : $"var __data = ({Fq(dataType)})__item!;";
 		// A template built on the page, or inside a template built there, takes the page as well as the item, so a
-		// {Binding ElementName=…} in it starts at the page; it always does, so one added later under hot reload changes
+		// {vysara:RootBind} in it starts at the view's root; it always does, so one added later under hot reload changes
 		// no factory's signature. One inside a ControlTemplate has no page to take.
 		var page = scope.PageExpr;
 		var method = EmitTemplateFactory(gen, templateEl, isControlTemplate: false,

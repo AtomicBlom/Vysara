@@ -5,15 +5,15 @@ using System.Windows.Input;
 
 namespace BinaryVibrance.Vysara.Tests.Sample;
 
-/// <summary>Code-behind for <c>ElementNameView.xaml</c>: a page whose rows reach its view model.</summary>
-internal sealed partial class ElementNameView
+/// <summary>Code-behind for <c>RootBindView.xaml</c>: a view whose rows reach its view model.</summary>
+internal sealed partial class RootBindView
 {
 	public LedgerViewModel ViewModel { get; } = new();
 
-	public ElementNameView() => InitializeComponent();
+	public RootBindView() => InitializeComponent();
 }
 
-/// <summary>What <c>ElementNameView.xaml</c> shows: lines to decide, one command that decides any of them, and a currency
+/// <summary>What <c>RootBindView.xaml</c> shows: lines to decide, one command that decides any of them, and a currency
 /// every row shows.</summary>
 internal sealed class LedgerViewModel : INotifyPropertyChanged
 {

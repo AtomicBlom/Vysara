@@ -2,9 +2,9 @@ using System.ComponentModel;
 
 namespace BinaryVibrance.Vysara.Tests.Sample;
 
-/// <summary>Code-behind for <c>ElementNameOrderView.xaml</c>: a page whose rows can be built before it is, and whose
+/// <summary>Code-behind for <c>RootBindOrderView.xaml</c>: a view whose rows can be built before it is, and whose
 /// caption its constructor sets after <c>InitializeComponent</c>.</summary>
-internal sealed partial class ElementNameOrderView : INotifyPropertyChanged
+internal sealed partial class RootBindOrderView : INotifyPropertyChanged
 {
 	public OrderRows Rows { get; } = new();
 
@@ -20,14 +20,14 @@ internal sealed partial class ElementNameOrderView : INotifyPropertyChanged
 
 	public event PropertyChangedEventHandler? PropertyChanged;
 
-	public ElementNameOrderView()
+	public RootBindOrderView()
 	{
 		InitializeComponent();
 		Caption = "set after";
 	}
 }
 
-/// <summary>The one row each list of <c>ElementNameOrderView.xaml</c> shows.</summary>
+/// <summary>The one row each list of <c>RootBindOrderView.xaml</c> shows.</summary>
 internal sealed class OrderRows : List<string>
 {
 	public OrderRows() => Add("a");

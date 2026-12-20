@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	{vysara:RootBind} from inside a DataTemplate to the view that holds it, reaching past a row's item: each row's button
+	calls the view's command with the row as its parameter, each row shows a value of the view's model and follows it, a
+	toggle in a row writes one back, and a template nested in the row reaches the view too. RootBindTests runs it.
+-->
+<ContentControl xmlns="https://github.com/AtomicBlom/Vysara/ui"
+				xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+				xmlns:vysara="https://github.com/AtomicBlom/Vysara/extensions"
+				xmlns:local="using:BinaryVibrance.Vysara.Tests.Sample"
+				x:Class="BinaryVibrance.Vysara.Tests.Sample.RootBindView">
+	<StackPanel>
+		<TextBlock x:Name="Heading" Text="{vysara:RootBind ViewModel.Currency, Mode=OneWay}" />
+		<ItemsControl x:Name="Lines" ItemsSource="{x:Bind ViewModel.Lines}">
+			<ItemsControl.ItemTemplate>
+				<DataTemplate x:DataType="local:LedgerLine">
+					<StackPanel Orientation="Horizontal">
+						<TextBlock Text="{x:Bind Title}" />
+						<TextBlock Text="{vysara:RootBind ViewModel.Currency, Mode=OneWay}" />
+						<Button Content="Decide" Command="{vysara:RootBind ViewModel.DecideCommand}" CommandParameter="{x:Bind}" />
+						<ToggleButton IsChecked="{vysara:RootBind ViewModel.ShowNotes, Mode=TwoWay}" />
+						<ItemsControl ItemsSource="{x:Bind Notes}">
+							<ItemsControl.ItemTemplate>
+								<DataTemplate x:DataType="x:String">
+									<TextBlock Text="{vysara:RootBind ViewModel.Currency, Mode=OneWay}" />
+								</DataTemplate>
+							</ItemsControl.ItemTemplate>
+						</ItemsControl>
+					</StackPanel>
+				</DataTemplate>
+			</ItemsControl.ItemTemplate>
+		</ItemsControl>
+	</StackPanel>
+</ContentControl>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	{vysara:RootBind} from rows built before the view is: an items control given its items by a {StaticResource} builds its
+	rows as it gets its template, while InitializeComponent is still building the view, so an element declared below it
+	isn't there yet, and the view's constructor sets Caption only after InitializeComponent. A second list gets its items
+	from an {x:Bind}, set once the tree is built. Each row reads an element declared below the lists once, the view's
+	caption once, and follows the caption. RootBindTests runs it.
+-->
+<ContentControl xmlns="https://github.com/AtomicBlom/Vysara/ui"
+				xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+				xmlns:vysara="https://github.com/AtomicBlom/Vysara/extensions"
+				xmlns:local="using:BinaryVibrance.Vysara.Tests.Sample"
+				x:Class="BinaryVibrance.Vysara.Tests.Sample.RootBindOrderView">
+	<StackPanel>
+		<StackPanel.Resources>
+			<local:OrderRows x:Key="Rows" />
+		</StackPanel.Resources>
+		<ItemsControl x:Name="Early" ItemsSource="{StaticResource Rows}">
+			<ItemsControl.ItemTemplate>
+				<DataTemplate x:DataType="x:String">
+					<StackPanel>
+						<TextBlock Text="{vysara:RootBind Later.Text}" />
+						<TextBlock Text="{vysara:RootBind Caption}" />
+						<TextBlock Text="{vysara:RootBind Caption, Mode=OneWay}" />
+					</StackPanel>
+				</DataTemplate>
+			</ItemsControl.ItemTemplate>
+		</ItemsControl>
+		<ItemsControl x:Name="Deferred" ItemsSource="{x:Bind Rows}">
+			<ItemsControl.ItemTemplate>
+				<DataTemplate x:DataType="x:String">
+					<StackPanel>
+						<TextBlock Text="{vysara:RootBind Later.Text}" />
+						<TextBlock Text="{vysara:RootBind Caption}" />
+						<TextBlock Text="{vysara:RootBind Caption, Mode=OneWay}" />
+					</StackPanel>
+				</DataTemplate>
+			</ItemsControl.ItemTemplate>
+		</ItemsControl>
+		<TextBlock x:Name="Later" Text="later" />
+	</StackPanel>
+</ContentControl>
