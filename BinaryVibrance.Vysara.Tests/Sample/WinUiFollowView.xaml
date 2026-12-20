@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	{x:Bind} paths that follow elements' dependency properties. One reads through a brush of the built-in look, which every
+	GridSplitter shares; one follows a Height whose name another path reads through on the view model, so a change to it
+	must update its own binding and rewire nothing. XBindLikeWinUiTests runs it.
+-->
+<StackPanel xmlns="https://github.com/AtomicBlom/Vysara/ui"
+            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+            xmlns:vysara="https://github.com/AtomicBlom/Vysara/extensions"
+            x:Class="BinaryVibrance.Vysara.Tests.Sample.WinUiFollowView">
+	<vysara:GridSplitter x:Name="Split" />
+	<Border x:Name="SplitShade" Opacity="{x:Bind Split.Background.Opacity, Mode=OneWay}" />
+	<Border x:Name="Source" Height="10" />
+	<Border x:Name="Follower" Height="{x:Bind Source.Height, Mode=OneWay}" />
+	<TextBlock x:Name="HeightName" Text="{x:Bind ViewModel.Height.Name, Mode=OneWay}" />
+</StackPanel>

@@ -86,6 +86,42 @@ public sealed class XamlGeneratorDriverTests
 		driver.GetRunResult().DiagnosticIds().ShouldBe(["VYSARA009"]);
 	}
 
+	/// <summary>The generated code reaches the view's private members (a function may call a private method, a path read a
+	/// private property), so renaming one runs the generator again, which reports what no longer resolves, rather than
+	/// leaving a cached helper that calls a name the view no longer has. A body edit still re-runs nothing.</summary>
+	[Test]
+	public void Renaming_a_private_member_the_view_binds_is_reported_and_a_body_only_edit_regenerates_nothing()
+	{
+		const string xaml = """
+			<StackPanel xmlns="https://github.com/AtomicBlom/Vysara/ui"
+						xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+						x:Class="Demo.MyView">
+				<TextBlock Text="{x:Bind Shout(Caption)}" />
+				<TextBlock Text="{x:Bind Secret}" />
+			</StackPanel>
+			""";
+		static string CodeBehind(string shout, string secret, string body) =>
+			$$"""namespace Demo { internal partial class MyView { public string Caption => "a"; private string {{shout}}(string t) => {{body}}; private string {{secret}} => "s"; } }""";
+		static IncrementalStepRunReason[] Reasons(GeneratorDriver d) =>
+			[.. d.GetRunResult().Results[0].TrackedSteps["XamlGenerate"].SelectMany(s => s.Outputs).Select(o => o.Reason)];
+		static Compilation Edit(Compilation c, string code) => c.ReplaceSyntaxTree(c.SyntaxTrees.Single(), CSharpSyntaxTree.ParseText(code));
+
+		var (driver, compilation) = XamlGeneratorHarness.Create(xaml, CodeBehind("Shout", "Secret", "t"));
+		driver = driver.RunGenerators(compilation);
+		driver.GetRunResult().Diagnostics.ShouldBeEmpty();
+
+		var bodyEdit = Edit(compilation, CodeBehind("Shout", "Secret", "t + t"));
+		driver = driver.RunGenerators(bodyEdit);
+		Reasons(driver).ShouldAllBe(r => r == IncrementalStepRunReason.Cached);
+
+		driver = driver.RunGenerators(Edit(bodyEdit, CodeBehind("Yell", "Secret", "t")));
+		Reasons(driver).ShouldContain(IncrementalStepRunReason.Modified);
+		driver.GetRunResult().DiagnosticIds().ShouldBe(["VYSARA029"]);
+
+		driver = driver.RunGenerators(Edit(bodyEdit, CodeBehind("Shout", "Hidden", "t")));
+		driver.GetRunResult().DiagnosticIds().ShouldBe(["VYSARA008"]);
+	}
+
 	[Test]
 	public void Same_short_class_name_in_different_namespaces_does_not_collide()
 	{

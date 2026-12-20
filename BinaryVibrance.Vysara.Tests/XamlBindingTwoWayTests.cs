@@ -248,7 +248,8 @@ public sealed class XamlBindingTwoWayTests
 		var result = XamlGeneratorHarness.Run(xaml, codeBehind);
 		result.Diagnostics.ShouldBeEmpty();
 		var text = result.AllGeneratedText();
-		// OneTime = no _Bindings helper emitted (no OneWay subscription needed).
-		text.ShouldNotContain("_Bindings");
+		// OneTime: the helper reads it as the view loads, and follows nothing.
+		text.ShouldContain("Bindings = new OneTimeView_Bindings(this);");
+		System.Text.RegularExpressions.Regex.IsMatch(text, @"(?<![.\w])Track\((?!object\?)").ShouldBeFalse(); // no call of the helper's Track, which it declares for Update and StopTracking
 	}
 }

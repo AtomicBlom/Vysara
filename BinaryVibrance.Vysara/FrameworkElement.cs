@@ -292,16 +292,24 @@ public abstract class FrameworkElement : UIElement
 		found?.Apply(this);
 	}
 
+	/// <summary>Raised each time the element joins a live tree, before anything below it has, as WinUI's
+	/// <c>FrameworkElement.Loading</c> is. A view's compiled <c>{x:Bind}</c>s are first read here, so what its constructor
+	/// sets after <c>InitializeComponent</c> is what they show.</summary>
+	public event TypedEventHandler<FrameworkElement, object>? Loading;
+
 	private protected override void OnLiveTreeChanged(bool attached)
 	{
 		if (attached)
 			ApplyImplicitStyle();
 		base.OnLiveTreeChanged(attached);
-		if (_templateBindings is null)
-			return;
+		if (_templateBindings is not null)
+		{
+			if (attached)
+				_templateBindings.Attach();
+			else
+				_templateBindings.Detach();
+		}
 		if (attached)
-			_templateBindings.Attach();
-		else
-			_templateBindings.Detach();
+			Loading?.Invoke(this, EventArgs.Empty);
 	}
 }

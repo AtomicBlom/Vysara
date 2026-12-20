@@ -3,7 +3,7 @@
 	{vysara:RootBind} from rows built before the view is: an items control given its items by a {StaticResource} builds its
 	rows as it gets its template, while InitializeComponent is still building the view, so an element declared below it
 	isn't there yet, and the view's constructor sets Caption only after InitializeComponent. A second list gets its items
-	from an {x:Bind}, set once the tree is built. Each row reads an element declared below the lists once, the view's
+	from an {x:Bind}, set as the view joins a live tree. Each row reads an element declared below the lists once, the view's
 	caption once, and follows the caption. RootBindTests runs it.
 -->
 <ContentControl xmlns="https://github.com/AtomicBlom/Vysara/ui"

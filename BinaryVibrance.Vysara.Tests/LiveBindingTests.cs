@@ -140,20 +140,18 @@ public sealed class LiveBindingTests
 	public void Rows_follow_their_items_only_while_in_a_live_tree_and_catch_up_on_joining()
 	{
 		var view = new LiveBindingView();
-		var level = Row(view, 1).Level;
-		level.Text.ShouldBe("25%"); // pushed once as the row is built
-
-		view.ViewModel.Choices[1].Level = 0.5f;
-		level.Text.ShouldBe("25%"); // not live: not listening
-
 		var root = new UIRoot(new DrawListId(0)) { Content = view.Root };
-		level.Text.ShouldBe("50%"); // joining pushes the item's values again
+		var level = Row(view, 1).Level;
+		level.Text.ShouldBe("25%"); // pushed as the row is built, once the view's bindings give the list its items
 
 		view.ViewModel.Choices[1].Level = 0.75f;
 		level.Text.ShouldBe("75%");
 
 		root.Content = null;
 		view.ViewModel.Choices[1].Level = 0.1f;
-		level.Text.ShouldBe("75%");
+		level.Text.ShouldBe("75%"); // not live: not listening
+
+		root.Content = view.Root;
+		level.Text.ShouldBe("10%"); // joining pushes the item's values again
 	}
 }

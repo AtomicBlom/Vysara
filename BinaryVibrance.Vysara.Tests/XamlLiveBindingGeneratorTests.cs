@@ -164,7 +164,7 @@ public sealed class XamlLiveBindingGeneratorTests
 
 	[Test]
 	[Arguments("""<TextBlock Text="{x:Bind}" />""")]                         // no path on a page
-	[Arguments("""<TextBlock Text="{x:Bind Fmt.Percent(Volume)}" />""")]     // a function without its xmlns prefix
+	[Arguments("""<TextBlock Text="{x:Bind Fmt..Percent(Volume)}" />""")]    // a function named by no path
 	[Arguments("""<TextBlock Text="{x:Bind local:Fmt.Percent(Volume}" />""")] // unbalanced
 	[Arguments("""<TextBlock Text="{x:Bind Busy, Mode=Sometimes}" />""")]   // no such mode
 	public void A_malformed_x_Bind_is_VYSARA030(string body) =>

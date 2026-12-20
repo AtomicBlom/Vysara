@@ -100,6 +100,8 @@ public sealed class XamlSubsetContractTests
 		("{x:Bind} a bool shown as a Visibility", """<TextBlock Visibility="{x:Bind Busy, Mode=OneWay}" />"""),
 		("{x:Bind} function of paths", """<TextBlock Text="{x:Bind local:Fmt.Percent(Volume), Mode=OneWay}" /><TextBlock Visibility="{x:Bind local:Fmt.Any(ViewModel.Child.Name), FallbackValue=Collapsed}" />"""),
 		("{x:Bind} a path from a static member, through its type's xmlns prefix", """<TextBlock Text="{x:Bind local:Palette.Title}" /><TextBlock Text="{x:Bind local:Defaults.Current.Caption, Mode=OneWay}" /><TextBlock Text="{x:Bind local:Fmt.Percent(local:Defaults.Level)}" /><Slider Value="{x:Bind local:Defaults.Level, Mode=TwoWay}" />"""),
+		("{x:Bind} a path from a named element of the view, following its dependency property", """<TextBlock Text="{x:Bind Search.Text, Mode=OneWay}" /><TextBox x:Name="Search" /><Slider x:Name="Level" /><Slider Value="{x:Bind Level.Value, Mode=TwoWay}" />"""),
+		("{x:Bind} function, a method of the view, of what a path reaches, or of the item", """<TextBlock Text="{x:Bind Shout(ViewModel.Caption), Mode=OneWay}" /><TextBox x:Name="Query" /><TextBlock Text="{x:Bind Query.Text.ToUpperInvariant(), Mode=OneWay}" /><ItemsControl ItemsSource="{x:Bind Rows}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="local:Row"><TextBlock Text="{x:Bind Describe()}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>"""),
 		("VisualState.Setters, an attached property and a <Setter.Value> among them, beside a storyboard", """<Canvas><Border x:Name="Box" Width="10" Background="Red" /></Canvas><ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A" /><VisualState x:Name="B"><VisualState.Setters><Setter Target="Box.Opacity" Value="0.5" /><Setter Target="Box.(Canvas.Left)" Value="4" /><Setter Target="Box.Background"><Setter.Value><SolidColorBrush Color="Gold" /></Setter.Value></Setter></VisualState.Setters><Storyboard><DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="Width" To="20" /></Storyboard></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>"""),
 		("a Setter and an animation of one VisualState setting one property, the animation winning as in WinUI", """<Canvas><Border x:Name="Box" /></Canvas><ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A"><VisualState.Setters><Setter Target="Box.Opacity" Value="0" /></VisualState.Setters><Storyboard><DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="Opacity" To="1" /></Storyboard></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>"""),
 		("VisualStateGroup.Transitions: VisualTransition with From and To (matched ignoring case), GeneratedDuration, GeneratedEasingFunction and a Storyboard", """<Canvas><Border x:Name="Box" /></Canvas><ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualStateGroup.Transitions><VisualTransition From="A" To="B" GeneratedDuration="0:0:0.2"><VisualTransition.GeneratedEasingFunction><CubicEase EasingMode="EaseOut" /></VisualTransition.GeneratedEasingFunction><Storyboard><DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="Width" To="20" Duration="0:0:0.2" /></Storyboard></VisualTransition><VisualTransition To="a" GeneratedDuration="0:0:0.1" /><VisualTransition><VisualTransition.Storyboard><Storyboard /></VisualTransition.Storyboard></VisualTransition></VisualStateGroup.Transitions><VisualState x:Name="A" /><VisualState x:Name="B"><VisualState.Setters><Setter Target="Box.Opacity" Value="0.5" /></VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>"""),
@@ -112,7 +114,7 @@ public sealed class XamlSubsetContractTests
 		("{TemplateBinding}", """<ContentControl><ContentControl.Template><ControlTemplate TargetType="ContentControl"><ContentPresenter Content="{TemplateBinding Content}" /></ControlTemplate></ContentControl.Template></ContentControl>"""),
 		("{x:Null}", """<TextBlock Text="{x:Null}" />"""),
 		("{x:Static}", """<TextBlock Text="{x:Static local:Palette.Title}" />"""),
-		("{vysara:RootBind} from a DataTemplate to the view's root, and on the view", """<TextBlock x:Name="Caption" Text="{x:Bind ViewModel.Caption}" /><TextBlock Text="{vysara:RootBind ViewModel.Caption, Mode=OneWay}" /><ItemsControl ItemsSource="{x:Bind Names}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="x:String"><StackPanel><TextBlock Text="{vysara:RootBind ViewModel.Child.Name, Mode=OneWay}" /><TextBlock Text="{vysara:RootBind Caption.Text}" /><Button Tag="{x:Bind}" Content="{vysara:RootBind ViewModel.Caption}" /></StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>"""),
+		("{vysara:RootBind} from a DataTemplate to the view's root, and on the view", """<TextBlock x:Name="Caption" Text="{x:Bind ViewModel.Caption}" /><TextBlock Text="{vysara:RootBind ViewModel.Caption, Mode=OneWay}" /><ItemsControl ItemsSource="{x:Bind Names}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="x:String"><StackPanel><TextBlock Text="{vysara:RootBind ViewModel.Child.Name, Mode=OneWay}" /><TextBlock Text="{vysara:RootBind Caption.Text}" /><TextBlock Text="{vysara:RootBind Caption.Text, Mode=OneWay}" /><Button Tag="{x:Bind}" Content="{vysara:RootBind ViewModel.Caption}" /></StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>"""),
 		("Style, Setter and BasedOn", """<StackPanel.Resources><Style x:Key="A" TargetType="TextBlock"><Setter Property="FontSize" Value="12" /></Style><Style x:Key="B" TargetType="TextBlock" BasedOn="{StaticResource A}"><Setter Property="Canvas.Left"><Setter.Value>3</Setter.Value></Setter></Style></StackPanel.Resources>"""),
 		("DataTemplate", """<ContentPresenter><ContentPresenter.ContentTemplate><DataTemplate><TextBlock /></DataTemplate></ContentPresenter.ContentTemplate></ContentPresenter>"""),
 		("ControlTemplate", """<ContentControl><ContentControl.Template><ControlTemplate><Border /></ControlTemplate></ContentControl.Template></ContentControl>"""),
@@ -175,7 +177,6 @@ public sealed class XamlSubsetContractTests
 		("{Binding ElementName=…}", """<TextBlock x:Name="Caption" /><TextBlock Text="{Binding ElementName=Caption, Path=Text}" />""", "VYSARA007"),
 		("a {vysara:RootBind} converter", """<TextBlock Text="{vysara:RootBind ViewModel.Caption, Converter=Upper}" />""", "VYSARA007"),
 		("{vysara:RootBind} in a ControlTemplate, which has no view's root", """<ContentControl><ContentControl.Template><ControlTemplate TargetType="ContentControl"><Border Tag="{vysara:RootBind ViewModel.Caption}" /></ControlTemplate></ContentControl.Template></ContentControl>""", "VYSARA025"),
-		("a OneWay {vysara:RootBind} through an element's dependency property, which WinUI's x:Bind follows", """<TextBox x:Name="Search" /><TextBlock Text="{vysara:RootBind Search.Text, Mode=OneWay}" />""", "VYSARA025"),
 		("a name the extension namespace does not hold, as a markup extension", """<TextBlock Text="{vysara:RootBinding ViewModel.Caption}" />""", "VYSARA022"),
 		("Mode=OneWay on an {x:Bind} in a ControlTemplate", """<ContentControl><ContentControl.Template><ControlTemplate TargetType="ContentControl"><Border Opacity="{x:Bind Opacity, Mode=OneWay}" /></ControlTemplate></ContentControl.Template></ContentControl>""", "VYSARA025"),
 		("x:Load", """<TextBlock x:Load="False" Text="hi" />""", "VYSARA025"),
@@ -209,6 +210,8 @@ public sealed class XamlSubsetContractTests
 		("a property whose setter the generated class can't reach", """<local:Plate Locked="1" />""", "VYSARA025"),
 		("a property with an init-only setter", """<local:Plate><local:Plate.Depth>1</local:Plate.Depth></local:Plate>""", "VYSARA025"),
 		("a composition type, which the default namespace does not map", """<StackPanel><CompositionColorBrush /></StackPanel>""", "VYSARA003"),
+		("Mode=OneWay through an element's member that is no dependency property, which WinUI's x:Bind reads once", """<ScrollViewer x:Name="Scroller" /><Border Width="{x:Bind Scroller.VerticalOffset, Mode=OneWay}" />""", "VYSARA025"),
+		("an element named Bindings in a view with {x:Bind}s, the name WinUI's gives the member holding them", """<TextBlock x:Name="Bindings" Text="{x:Bind ViewModel.Caption}" />""", "VYSARA032"),
 	];
 
 	// WinUI forms that build with one warning, since ignoring them changes nothing the view shows.
@@ -296,6 +299,7 @@ public sealed class XamlSubsetContractTests
 				public float Volume { get; set; }
 				public System.Collections.Generic.List<Row> Rows { get; } = new();
 				public System.Collections.Generic.List<string> Names { get; } = new();
+				private string Shout(string text) => text.ToUpperInvariant();
 			}
 			public sealed class Row : System.ComponentModel.INotifyPropertyChanged
 			{
@@ -303,6 +307,7 @@ public sealed class XamlSubsetContractTests
 				public bool On { get; set; }
 				public float Level { get; set; }
 				public System.Collections.Generic.List<Row> Children { get; } = new();
+				public string Describe() => Title;
 				public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 			}
 			public static class Fmt

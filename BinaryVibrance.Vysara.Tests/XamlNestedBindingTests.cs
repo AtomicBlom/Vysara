@@ -1,3 +1,4 @@
+using BinaryVibrance.Vysara.Drawing;
 using BinaryVibrance.Vysara.Tests.Sample;
 using NestedBindingView = BinaryVibrance.Vysara.Tests.Sample.NestedBindingView;
 
@@ -11,10 +12,18 @@ namespace BinaryVibrance.Vysara.Tests;
 /// </summary>
 public sealed class XamlNestedBindingTests
 {
+	// The view, in a live tree, where its bindings are read.
+	private static NestedBindingView Loaded()
+	{
+		var view = new NestedBindingView();
+		_ = new UIRoot(new DrawListId(0)) { Content = view.Root };
+		return view;
+	}
+
 	[Test]
 	public void Deep_OneWay_bind_pushes_the_initial_value()
 	{
-		var view = new NestedBindingView();
+		var view = Loaded();
 
 		view.Deep.Text.ShouldBe("0.50");   // ViewModel.Demo.Bloom.Intensity (four segments)
 		view.Mid.Text.ShouldBe("Demo A");  // ViewModel.Demo.Title (three segments)
@@ -23,7 +32,7 @@ public sealed class XamlNestedBindingTests
 	[Test]
 	public void Leaf_change_deep_in_the_chain_updates_the_target()
 	{
-		var view = new NestedBindingView();
+		var view = Loaded();
 
 		view.ViewModel.Demo.Bloom!.Intensity = "0.90";
 
@@ -33,7 +42,7 @@ public sealed class XamlNestedBindingTests
 	[Test]
 	public void Swapping_an_intermediate_resubscribes_and_refreshes()
 	{
-		var view = new NestedBindingView();
+		var view = Loaded();
 
 		var fresh = new NestedBindingViewModel.BloomModel { Intensity = "0.10" };
 		view.ViewModel.Demo.Bloom = fresh;
@@ -46,7 +55,7 @@ public sealed class XamlNestedBindingTests
 	[Test]
 	public void A_null_intermediate_falls_back_without_throwing()
 	{
-		var view = new NestedBindingView();
+		var view = Loaded();
 
 		Should.NotThrow(() => view.ViewModel.Demo.Bloom = null);
 

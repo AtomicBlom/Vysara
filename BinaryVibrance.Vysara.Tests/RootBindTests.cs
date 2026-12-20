@@ -104,23 +104,24 @@ public sealed class RootBindTests
 	{
 		var view = new RootBindView();
 		var viewModel = view.ViewModel;
-		var currency = Row(view, 0).Currency;
-		viewModel.Listeners.ShouldBe(1); // the view's own binding, its heading's; no row is live
-		viewModel.DecideCommand.Listeners.ShouldBe(0);
-
-		viewModel.Currency = "USD";
-		currency.Text.ShouldBe("EUR"); // not live: not listening
+		viewModel.Listeners.ShouldBe(0); // nothing is read until the view joins a live tree, as in WinUI
 
 		var root = new UIRoot(new DrawListId(0)) { Content = view };
-		currency.Text.ShouldBe("USD"); // joining reads the view again
-		viewModel.Listeners.ShouldBe(1 + 3 * 2); // each row and its note
+		var currency = Row(view, 0).Currency;
+		currency.Text.ShouldBe("EUR");
+		viewModel.Listeners.ShouldBe(1 + 3 * 2); // the view's own binding, its heading's, then each row and its note
 		viewModel.DecideCommand.Listeners.ShouldBe(3);
 
 		root.Content = null;
-		viewModel.Listeners.ShouldBe(1);
+		viewModel.Listeners.ShouldBe(1); // the view's own keeps listening, as WinUI's do; no row is live
 		viewModel.DecideCommand.Listeners.ShouldBe(0);
-		viewModel.Currency = "GBP";
-		currency.Text.ShouldBe("USD");
+		viewModel.Currency = "USD";
+		currency.Text.ShouldBe("EUR"); // not live: not listening
+
+		root.Content = view;
+		currency.Text.ShouldBe("USD"); // joining reads the view again
+		viewModel.Listeners.ShouldBe(1 + 3 * 2);
+		viewModel.DecideCommand.Listeners.ShouldBe(3);
 	}
 
 	// The one row of `list` in RootBindOrderView: the element declared below the lists read once, the view's caption read
@@ -139,11 +140,10 @@ public sealed class RootBindTests
 	{
 		var view = new RootBindOrderView();
 		OrderRow(view.Early).Later.ShouldBe(""); // built before Later was
-		OrderRow(view.Deferred).Later.ShouldBe("later");
 
 		_ = new UIRoot(new DrawListId(0)) { Content = view };
 		OrderRow(view.Early).Later.ShouldBe("later");
-		OrderRow(view.Deferred).Later.ShouldBe("later");
+		OrderRow(view.Deferred).Later.ShouldBe("later"); // built as the view's bindings are read, once it is live
 	}
 
 	/// <summary>What the view's constructor sets after InitializeComponent reaches every row as it joins a live tree,
@@ -153,7 +153,6 @@ public sealed class RootBindTests
 	{
 		var view = new RootBindOrderView();
 		OrderRow(view.Early).CaptionOnce.ShouldBe("unset");
-		OrderRow(view.Deferred).CaptionOnce.ShouldBe("unset");
 
 		_ = new UIRoot(new DrawListId(0)) { Content = view };
 		OrderRow(view.Early).ShouldBe(("later", "set after", "set after"));
@@ -367,7 +366,7 @@ public sealed class RootBindTests
 	public void A_RootBind_is_named_through_the_extension_namespaces_own_prefix()
 	{
 		var renamed = View("""<TextBlock xmlns:ext="https://github.com/AtomicBlom/Vysara/extensions" Text="{ext:RootBind ViewModel.Caption}" />""");
-		Generated(renamed).ShouldContain(".Text = (this.ViewModel?.Caption) ?? string.Empty;");
+		Generated(renamed).ShouldContain(".Text = (_root.ViewModel?.Caption) ?? string.Empty;");
 
 		XamlGeneratorHarness.Run(View("""<TextBlock Text="{local:RootBind ViewModel.Caption}" />"""), CodeBehind)
 			.DiagnosticIds().ShouldBe(["VYSARA007"]);
@@ -392,14 +391,14 @@ public sealed class RootBindTests
 		diagnostic.GetMessage().ShouldContain("'RootBinding'");
 	}
 
-	/// <summary>An element raises no PropertyChanged, so a OneWay RootBind through its dependency property, which WinUI's
-	/// x:Bind would follow, is reported rather than read once; Mode=OneTime reads it once.</summary>
+	/// <summary>A OneWay RootBind through an element's dependency property follows it, as WinUI's x:Bind does, through the
+	/// element's RegisterPropertyChangedCallback, while the row is live.</summary>
 	[Test]
-	public void Following_an_elements_dependency_property_is_VYSARA025()
+	public void A_OneWay_RootBind_follows_an_elements_dependency_property()
 	{
-		XamlGeneratorHarness.Run(Rows("""<TextBlock Text="{vysara:RootBind Search.Text, Mode=OneWay}" />""").Replace("<StackPanel>", """<StackPanel><TextBox x:Name="Search" />"""), CodeBehind)
-			.DiagnosticIds().ShouldBe(["VYSARA025"]);
-		Generated(Rows("""<TextBlock Text="{vysara:RootBind Search.Text}" />""").Replace("<StackPanel>", """<StackPanel><TextBox x:Name="Search" />"""));
+		var text = Generated(Rows("""<TextBlock Text="{vysara:RootBind Search.Text, Mode=OneWay}" />""").Replace("<StackPanel>", """<StackPanel><TextBox x:Name="Search" />"""));
+
+		text.ShouldContain("TrackProperty(_page.Search, global::BinaryVibrance.Vysara.Controls.TextBox.TextProperty, _onValueChanged_0 ??= OnValueChanged_0);");
 	}
 
 	[Test]

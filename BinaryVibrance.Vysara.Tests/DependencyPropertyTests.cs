@@ -1,3 +1,5 @@
+using BinaryVibrance.Vysara.Controls;
+
 namespace BinaryVibrance.Vysara.Tests;
 
 /// <summary>
@@ -191,5 +193,82 @@ public sealed class DependencyPropertyTests
 		// it is not frozen at the value coerced when it was written (which would still read 50).
 		p.Max = 30;
 		p.Value.ShouldBe(30);
+	}
+
+	[Test]
+	public void A_registered_callback_hears_each_change_of_the_value_from_any_rung_until_unregistered()
+	{
+		var tb = new TextBlock();
+		var heard = new List<DependencyProperty>();
+		var token = tb.RegisterPropertyChangedCallback(TextBlock.FontSizeProperty, (sender, dp) =>
+		{
+			sender.ShouldBeSameAs(tb);
+			heard.Add(dp);
+		});
+
+		tb.FontSize = 20f;
+		tb.FontSize = 20f; // the same value: no change
+		tb.Text = "other property";
+		heard.ShouldBe([TextBlock.FontSizeProperty]);
+
+		tb.ClearValue(TextBlock.FontSizeProperty);
+		tb.Style = new Style { Setters = { new Setter { Property = TextBlock.FontSizeProperty, Value = 32f } } };
+		heard.Count.ShouldBe(3); // back to the default, then the style's
+
+		tb.UnregisterPropertyChangedCallback(TextBlock.FontSizeProperty, token);
+		tb.FontSize = 8f;
+		heard.Count.ShouldBe(3);
+	}
+
+	[Test]
+	public void A_callback_may_unregister_itself_and_others_still_hear_that_change()
+	{
+		var tb = new TextBlock();
+		var first = 0;
+		var second = 0;
+		long token = 0;
+		token = tb.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, dp) =>
+		{
+			first++;
+			tb.UnregisterPropertyChangedCallback(dp, token);
+		});
+		tb.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => second++);
+
+		tb.Text = "a";
+		tb.Text = "b";
+		first.ShouldBe(1);
+		second.ShouldBe(2);
+	}
+
+	[Test]
+	public void Unregistering_one_callback_keeps_the_others_in_order()
+	{
+		var tb = new TextBlock();
+		var heard = new List<int>();
+		tb.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => heard.Add(1));
+		var second = tb.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => heard.Add(2));
+		tb.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => heard.Add(3));
+
+		tb.UnregisterPropertyChangedCallback(TextBlock.TextProperty, second);
+		tb.UnregisterPropertyChangedCallback(TextBlock.TextProperty, second); // a token it no longer holds
+		tb.Text = "a";
+		heard.ShouldBe([1, 3]);
+	}
+
+	/// <summary>An object of the built-in look never changes, and is shared by every control and UI thread that shows it, so
+	/// it keeps no callback: each registration, from any number of threads at once, hands out a token of its own that
+	/// removes nothing.</summary>
+	[Test]
+	public void A_sealed_object_keeps_no_callback()
+	{
+		var brush = Media.Brush.Sealed(HdrColor.FromRgb(1, 2, 3));
+		var tokens = new long[256];
+
+		Parallel.For(0, tokens.Length, i => tokens[i] = brush.RegisterPropertyChangedCallback(Media.Brush.OpacityProperty, static (_, _) => { }));
+
+		tokens.Distinct().Count().ShouldBe(tokens.Length);
+		typeof(DependencyObject).GetField("_changeCallbacks", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+			.GetValue(brush).ShouldBeNull();
+		brush.UnregisterPropertyChangedCallback(Media.Brush.OpacityProperty, tokens[0]);
 	}
 }
