@@ -244,7 +244,8 @@ public abstract class FrameworkElement : UIElement
 		return (pos, size);
 	}
 
-	private static float Clamp(float v, float min, float max) => MathF.Min(MathF.Max(v, min), max);
+	// A minimum larger than the maximum wins over it, as in WinUI
+	private static float Clamp(float v, float min, float max) => MathF.Max(MathF.Min(v, max), min);
 
 	// The live x:Binds of the data template that built this element, attached while it is in a live tree.
 	private Controls.IDataTemplateBindings? _templateBindings;

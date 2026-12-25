@@ -84,6 +84,26 @@ public sealed class LayoutPropertyTests
 		second.LayoutRect.ShouldBe(new Rect(150f, 0f, 150f, Surface.Y));
 	}
 
+	[Test]
+	[Arguments(HorizontalAlignment.Stretch, float.NaN)]
+	[Arguments(HorizontalAlignment.Center, float.NaN)]
+	[Arguments(HorizontalAlignment.Stretch, 250f)]
+	public void A_minimum_larger_than_the_maximum_wins_over_it(HorizontalAlignment alignment, float width)
+	{
+		var border = new Border { HorizontalAlignment = alignment, Width = width, MinWidth = 200f, MaxWidth = 100f };
+		Root(border);
+		border.DesiredSize.Width.ShouldBe(200f);
+		border.LayoutRect.ShouldBe(new Rect(100f, 0f, 200f, Surface.Y));
+	}
+
+	[Test]
+	public void A_minimum_larger_than_the_slot_does_not_take_an_element_past_it()
+	{
+		var border = new Border { MinWidth = 500f, MaxWidth = 300f };
+		Root(border);
+		border.LayoutRect.ShouldBe(new Rect(0f, 0f, Surface.X, Surface.Y));
+	}
+
 	// --- Styles ---
 
 	[Test]
