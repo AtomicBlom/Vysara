@@ -52,6 +52,38 @@ public sealed class LayoutPropertyTests
 		},
 	};
 
+	// --- Stretch ---
+
+	[Test]
+	public void A_stretched_element_stops_at_its_maximum_size_and_is_centred()
+	{
+		var border = new Border { MaxWidth = 300f, MaxHeight = 200f };
+		Root(border);
+		border.LayoutRect.ShouldBe(new Rect(50f, 200f, 300f, 200f));
+	}
+
+	[Test]
+	public void A_stretched_element_fills_a_slot_smaller_than_its_maximum_size()
+	{
+		var border = new Border { MaxWidth = 500f, MaxHeight = 700f };
+		Root(border);
+		border.LayoutRect.ShouldBe(new Rect(0f, 0f, Surface.X, Surface.Y));
+	}
+
+	[Test]
+	public void A_stretched_grid_shares_its_maximum_width_among_its_star_columns()
+	{
+		var second = new Border();
+		Grid.SetColumn(second, 1);
+		var grid = new Grid { MaxWidth = 300f };
+		grid.ColumnDefinitions.Add(GridLength.Star);
+		grid.ColumnDefinitions.Add(GridLength.Star);
+		grid.Children.Add(second);
+		Root(grid);
+		grid.LayoutRect.ShouldBe(new Rect(50f, 0f, 300f, Surface.Y));
+		second.LayoutRect.ShouldBe(new Rect(150f, 0f, 150f, Surface.Y));
+	}
+
 	// --- Styles ---
 
 	[Test]

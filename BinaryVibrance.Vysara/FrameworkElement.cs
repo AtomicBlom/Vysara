@@ -227,19 +227,17 @@ public abstract class FrameworkElement : UIElement
 		return (from, MathF.Max(0f, to - from));
 	}
 
-	// Resolve one axis: pick the content extent (Stretch fills the slot; else explicit-or-desired, clamped) and
+	// Resolve one axis: pick the content extent (Stretch takes the slot, else explicit-or-desired, each clamped) and
 	// position it within the slot by alignment. alignmentIndex: 0=near, 1=center, 2=far, 3=stretch.
 	private static (float pos, float size) ArrangeAxis(int alignmentIndex, float slotStart, float slotSize, float desired, float explicitSize, float min, float max)
 	{
-		var size = alignmentIndex == 3 && float.IsNaN(explicitSize)
-			? slotSize
-			: Clamp(float.IsNaN(explicitSize) ? desired : explicitSize, min, max);
-		size = MathF.Min(size, slotSize);
+		var wanted = !float.IsNaN(explicitSize) ? explicitSize : alignmentIndex == 3 ? slotSize : desired;
+		var size = MathF.Min(Clamp(wanted, min, max), slotSize);
 		var pos = alignmentIndex switch
 		{
 			2 => slotStart + (slotSize - size),           // Far (Right / Bottom)
-														  // Center; and Stretch that an explicit size kept from filling its slot also centers (WinUI: Stretch
-														  // degrades to Center when the element can't fill). A true stretch fills the slot, so the offset is 0.
+														  // Center; and Stretch that an explicit or a maximum size kept from filling its slot also centers (WinUI:
+														  // Stretch degrades to Center when the element can't fill). A true stretch fills the slot, so the offset is 0.
 			1 or 3 => slotStart + (slotSize - size) / 2f,
 			_ => slotStart,                               // Near (Left / Top)
 		};
