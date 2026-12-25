@@ -219,13 +219,18 @@ public abstract class FrameworkElement : UIElement
 		ArrangeOverride(new Size(w, h));
 	}
 
-	// A span from `start`, `size` long, with both its edges moved to the nearest whole pixel at `scale` pixels per DIP
+	// A span from `start`, `size` long, with both its edges moved to the nearest whole pixel at `scale` pixels per DIP. An edge
+	// half way between two pixels always goes up, so that a span a whole number of pixels long stays that long: centred, both
+	// its edges can be on a half, and rounding each to the even pixel would make it one longer or shorter.
 	private static (float Start, float Size) RoundEdges(float start, float size, float scale)
 	{
-		var from = MathF.Round(start * scale) / scale;
-		var to = MathF.Round((start + size) * scale) / scale;
+		var from = RoundEdge(start * scale) / scale;
+		var to = RoundEdge((start + size) * scale) / scale;
 		return (from, MathF.Max(0f, to - from));
 	}
+
+	// The hundredth takes up as well an edge that float error left just short of the half
+	private static float RoundEdge(float pixels) => MathF.Floor(pixels + 0.51f);
 
 	// Resolve one axis: pick the content extent (Stretch takes the slot, else explicit-or-desired, each clamped) and
 	// position it within the slot by alignment. alignmentIndex: 0=near, 1=center, 2=far, 3=stretch.
