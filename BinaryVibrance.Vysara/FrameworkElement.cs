@@ -219,34 +219,38 @@ public abstract class FrameworkElement : UIElement
 		ArrangeOverride(new Size(w, h));
 	}
 
-	// A span from `start`, `size` long, with both its edges moved to the nearest whole pixel at `scale` pixels per DIP
+	// A span from `start`, `size` long, with both its edges moved to the nearest whole pixel at `scale` pixels per DIP. An edge
+	// half way between two pixels always goes up, so that a span a whole number of pixels long stays that long: centred, both
+	// its edges can be on a half, and rounding each to the even pixel would make it one longer or shorter.
 	private static (float Start, float Size) RoundEdges(float start, float size, float scale)
 	{
-		var from = MathF.Round(start * scale) / scale;
-		var to = MathF.Round((start + size) * scale) / scale;
+		var from = RoundEdge(start * scale) / scale;
+		var to = RoundEdge((start + size) * scale) / scale;
 		return (from, MathF.Max(0f, to - from));
 	}
 
-	// Resolve one axis: pick the content extent (Stretch fills the slot; else explicit-or-desired, clamped) and
+	// The hundredth takes up as well an edge that float error left just short of the half
+	private static float RoundEdge(float pixels) => MathF.Floor(pixels + 0.51f);
+
+	// Resolve one axis: pick the content extent (Stretch takes the slot, else explicit-or-desired, each clamped) and
 	// position it within the slot by alignment. alignmentIndex: 0=near, 1=center, 2=far, 3=stretch.
 	private static (float pos, float size) ArrangeAxis(int alignmentIndex, float slotStart, float slotSize, float desired, float explicitSize, float min, float max)
 	{
-		var size = alignmentIndex == 3 && float.IsNaN(explicitSize)
-			? slotSize
-			: Clamp(float.IsNaN(explicitSize) ? desired : explicitSize, min, max);
-		size = MathF.Min(size, slotSize);
+		var wanted = !float.IsNaN(explicitSize) ? explicitSize : alignmentIndex == 3 ? slotSize : desired;
+		var size = MathF.Min(Clamp(wanted, min, max), slotSize);
 		var pos = alignmentIndex switch
 		{
 			2 => slotStart + (slotSize - size),           // Far (Right / Bottom)
-														  // Center; and Stretch that an explicit size kept from filling its slot also centers (WinUI: Stretch
-														  // degrades to Center when the element can't fill). A true stretch fills the slot, so the offset is 0.
+														  // Center; and Stretch that an explicit or a maximum size kept from filling its slot also centers (WinUI:
+														  // Stretch degrades to Center when the element can't fill). A true stretch fills the slot, so the offset is 0.
 			1 or 3 => slotStart + (slotSize - size) / 2f,
 			_ => slotStart,                               // Near (Left / Top)
 		};
 		return (pos, size);
 	}
 
-	private static float Clamp(float v, float min, float max) => MathF.Min(MathF.Max(v, min), max);
+	// A minimum larger than the maximum wins over it, as in WinUI
+	private static float Clamp(float v, float min, float max) => MathF.Max(MathF.Min(v, max), min);
 
 	// The live x:Binds of the data template that built this element, attached while it is in a live tree.
 	private Controls.IDataTemplateBindings? _templateBindings;

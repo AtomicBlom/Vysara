@@ -77,6 +77,28 @@ public sealed class LayoutRoundingTests
 	}
 
 	[Test]
+	[Arguments(1f)]
+	[Arguments(1.25f)]
+	[Arguments(1.5f)]
+	[Arguments(1.75f)]
+	[Arguments(2f)]
+	public void A_stretched_element_centred_at_its_maximum_keeps_its_width_on_a_surface_of_any_width(float scale)
+	{
+		foreach (var pixels in new[] { 300f, 301f })
+		{
+			var border = new Border { MaxWidth = pixels / scale };
+			var root = new UIRoot(new DrawListId(0)) { LayoutScale = scale, UseLayoutRounding = true, Content = border };
+			for (var surface = 302f; surface < 2600f; surface++)
+			{
+				root.LayoutPass(new Size(surface, 100f));
+				var (from, to) = Pixels(border, scale);
+				ShouldBeWhole(from);
+				(to - from).ShouldBe(pixels, 1e-2f, $"{pixels} pixels on a surface of {surface}");
+			}
+		}
+	}
+
+	[Test]
 	public void A_new_scale_rounds_to_its_own_pixels()
 	{
 		var (root, line, _) = Lined(rounding: true, 10.4f);
