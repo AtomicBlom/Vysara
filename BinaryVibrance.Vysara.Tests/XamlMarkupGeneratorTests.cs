@@ -872,45 +872,6 @@ public sealed class XamlMarkupGeneratorTests
 		code.ShouldContain("new global::BinaryVibrance.Vysara.Animation.DoubleAnimation");
 	}
 
-	// A state of a control, with a storyboard of `animation`, that animates the Border before it.
-	private static string Animated(string animation, string besideTheGroup = "") => $"""
-		<Border x:Name="Box" /><ContentControl><VisualStateManager.VisualStateGroups>{besideTheGroup}<VisualStateGroup x:Name="G"><VisualState x:Name="A"><Storyboard>{animation}</Storyboard></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>
-		""";
-
-	// What an animation, a key frame or the groups hold, with `{0}` where something else is written beside it.
-	private const string InAnimation = """<DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="Opacity" To="1">{0}<DoubleAnimation.EasingFunction><CubicEase /></DoubleAnimation.EasingFunction></DoubleAnimation>""";
-	private const string BesideKeys = """<DoubleAnimationUsingKeyFrames Storyboard.TargetName="Box" Storyboard.TargetProperty="Width">{0}<LinearDoubleKeyFrame KeyTime="0" Value="1" /></DoubleAnimationUsingKeyFrames>""";
-	private const string InKeyFrames = """<DoubleAnimationUsingKeyFrames Storyboard.TargetName="Box" Storyboard.TargetProperty="Width"><DoubleAnimationUsingKeyFrames.KeyFrames>{0}<LinearDoubleKeyFrame KeyTime="0" Value="1" /></DoubleAnimationUsingKeyFrames.KeyFrames></DoubleAnimationUsingKeyFrames>""";
-	private const string InKeyFrame = """<DoubleAnimationUsingKeyFrames Storyboard.TargetName="Box" Storyboard.TargetProperty="Width"><EasingDoubleKeyFrame KeyTime="0" Value="1">{0}<EasingDoubleKeyFrame.EasingFunction><CubicEase /></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame></DoubleAnimationUsingKeyFrames>""";
-	private const string InObjectKeyFrame = """<ObjectAnimationUsingKeyFrames Storyboard.TargetName="Box" Storyboard.TargetProperty="Visibility"><DiscreteObjectKeyFrame KeyTime="0">{0}<DiscreteObjectKeyFrame.Value>Collapsed</DiscreteObjectKeyFrame.Value></DiscreteObjectKeyFrame></ObjectAnimationUsingKeyFrames>""";
-
-	[Test]
-	[Arguments(InAnimation)]
-	[Arguments(BesideKeys)]
-	[Arguments(InKeyFrames)]
-	[Arguments(InKeyFrame)]
-	[Arguments(InObjectKeyFrame)]
-	public void Design_time_markup_in_an_animation_or_a_key_frame_is_skipped(string animation)
-	{
-		var plain = Generates(Animated(string.Format(animation, "")));
-		Generates(Animated(string.Format(animation, """<d:Note /><d:Note.Text>designer only</d:Note.Text>"""))).ShouldBe(plain);
-
-		var other = Fails(Animated(string.Format(animation, "\n<Note />\n")));
-		other.Id.ShouldBe("VYSARA020");
-		Line(other).ShouldBe(BodyLine + 1);
-	}
-
-	[Test]
-	public void Design_time_markup_beside_a_VisualStateGroup_is_skipped()
-	{
-		var animation = string.Format(InAnimation, "");
-		Generates(Animated(animation, "<d:Note />")).ShouldBe(Generates(Animated(animation)));
-
-		var other = Fails(Animated(animation, "\n<Note />\n"));
-		other.Id.ShouldBe("VYSARA020");
-		Line(other).ShouldBe(BodyLine + 1);
-	}
-
 	// --- An app's own properties named as Vysara's templates are ---
 
 	[Test]

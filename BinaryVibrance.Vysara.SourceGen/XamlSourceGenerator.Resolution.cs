@@ -6,7 +6,6 @@ using System.Xml.Linq;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
 namespace BinaryVibrance.Vysara.SourceGen;
@@ -786,10 +785,9 @@ partial class XamlSourceGenerator
 	}
 
 	// What an error about `type` adds where the reason for it may be that the generator can't see the base of a view: how to
-	// name it. Empty where every base is seen, and for a class that isn't partial, which is no view's.
+	// name it. Empty for any other type.
 	private static string NameTheBase(Gen gen, INamedTypeSymbol type) =>
-		WithUnseenBase(gen, type) is { } view
-			&& view.DeclaringSyntaxReferences.Any(r => r.GetSyntax(gen.Ct) is TypeDeclarationSyntax declaration && declaration.Modifiers.Any(SyntaxKind.PartialKeyword))
+		MayBeView(gen, type) && WithUnseenBase(gen, type) is { } view
 			? $"; if {view.Name} is a view, name its base class in its code-behind, which is all that another view sees of it (partial class {view.Name} : ContentControl, for a <ContentControl> root)"
 			: "";
 
