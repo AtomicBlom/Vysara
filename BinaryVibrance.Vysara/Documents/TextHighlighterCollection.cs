@@ -35,7 +35,7 @@ internal sealed class TextHighlighterCollection(TextBlock owner) : Collection<Te
 			{
 				var range = ranges[r];
 				var start = Math.Max(range.StartIndex, 0);
-				var end = (int)Math.Min((long)range.StartIndex + range.Length, length);
+				var end = (int)Math.Clamp((long)range.StartIndex + range.Length, 0, length);
 				if (start < end)
 					Cover(new GlyphHighlight(start, end, brush));
 			}

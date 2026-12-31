@@ -17,7 +17,7 @@ namespace BinaryVibrance.Vysara.Tests;
 public sealed class ShapedRunCacheTests
 {
 	// A shaper that counts its calls, around the default one.
-	private sealed class CountingShaper : ITextShaper
+	internal sealed class CountingShaper : ITextShaper
 	{
 		private readonly SimpleTextShaper _inner = new();
 		public int Shapes { get; private set; }
@@ -37,7 +37,7 @@ public sealed class ShapedRunCacheTests
 	}
 
 	// The default atlas loaded on its own, so installing a shaper on it leaves FontAtlas.Default alone.
-	private static FontAtlas StandaloneAtlas(ITextShaper shaper)
+	internal static FontAtlas StandaloneAtlas(ITextShaper shaper)
 	{
 		using var json = typeof(FontAtlas).Assembly.GetManifestResourceStream("ui-default.font.json")!;
 		using var png = typeof(FontAtlas).Assembly.GetManifestResourceStream("ui-default.0.png")!;

@@ -9,15 +9,16 @@ namespace BinaryVibrance.Vysara.Documents;
 /// changing a highlighter repaints with no layout and no shaping, and a range stays on its letters while the text around
 /// it changes. Where two highlighters, or two ranges, meet over a character the later one paints it.
 /// <para>
-/// A highlighter can be shared by several text blocks, and like a brush it is listened to only by those in a live tree.
-/// WinUI's <c>Background</c>, painted behind the ranges, is not provided.
+/// Like a brush, a highlighter can be shared by several text blocks, which WinUI refuses, and is listened to only by those
+/// in a live tree. WinUI's <c>Background</c> is not provided: nothing is painted behind the ranges, where WinUI paints a
+/// theme brush behind one that sets none.
 /// </para>
 /// </summary>
 public sealed class TextHighlighter : DependencyObject, ISubPropertyListener
 {
 	/// <summary>The brush the ranges' glyphs are painted with instead of the text's own; a gradient is measured over the
-	/// text block's layout box, as its foreground is. Null, the default, leaves them as they are, where WinUI reads back a
-	/// theme brush.</summary>
+	/// text block's layout box, as its foreground is. Null, the default, leaves them as they are, where WinUI paints them
+	/// with a theme brush.</summary>
 	public static readonly DependencyProperty<TextHighlighter, Brush?> ForegroundProperty =
 		DependencyProperty.Register(nameof(Foreground),
 			new PropertyMetadata<TextHighlighter, Brush?>

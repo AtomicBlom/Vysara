@@ -75,7 +75,7 @@ public sealed class TextHighlighterTests
 		var plain = Text(Line);
 		Draw(root).Select(static vertex => (vertex.Position, vertex.Uv)).ShouldBe(Draw(Root(plain)).Select(static vertex => (vertex.Position, vertex.Uv)));
 		text.DesiredSize.ShouldBe(plain.DesiredSize);
-		text.Visual.Dump().ShouldContain($" highlight=0..2");
+		text.Visual.Dump().ShouldContain(" highlight=0..2");
 		root.Render().Commands.Length.ShouldBe(1);
 	}
 
@@ -184,6 +184,7 @@ public sealed class TextHighlighterTests
 	[Arguments(3, 0, "........")]
 	[Arguments(3, -2, "........")]
 	[Arguments(5, int.MaxValue, ".....ooo")]
+	[Arguments(-1, int.MinValue, "........")]
 	public void What_reaches_past_the_text_is_ignored(int start, int length, string expected) =>
 		Painted(Text("abcdefgh", Highlighter(Orange, new TextRange(start, length)))).ShouldBe(expected);
 
@@ -202,6 +203,12 @@ public sealed class TextHighlighterTests
 		var painted = Painted(text);
 		painted.Length.ShouldBeLessThan(26);
 		painted.ShouldBe(".." + new string('o', painted.Length - 2));
+
+		// Cut after a word, where there is a space between the last letter kept and what is left out
+		var word = new TextBlock { Text = "warmth carries", FontSize = 24f, TextTrimming = TextTrimming.CharacterEllipsis };
+		word.Width = FontAtlas.Default.MeasureWidth("warmth…") * 24f + 1f;
+		word.TextHighlighters.Add(Highlighter(Orange, new TextRange(0, "warmth".Length)));
+		Painted(word).ShouldBe("ooooooo");
 	}
 
 	[Test]
@@ -229,11 +236,12 @@ public sealed class TextHighlighterTests
 		var other = Highlighter(Blue, new TextRange(3, 5));
 		var text = Text(Line, highlighter);
 		var host = new UIHost();
-		host.CreateRoot(UILayer.Default).Root.Content = text;
+		var shaper = new ShapedRunCacheTests.CountingShaper();
+		var root = host.CreateRoot(UILayer.Default).Root;
+		(root.Font, root.Content) = (ShapedRunCacheTests.StandaloneAtlas(shaper), text);
 		host.Tick(0, 0f, new Vector2(Width, Height));
 		host.Render();
-		var content = text.Visual.Content.ShouldBeOfType<GlyphRunContent>();
-		var shaped = content.Shape();
+		var (content, shapes, measures) = (text.Visual.Content, shaper.Shapes, shaper.Measures);
 
 		foreach (var change in (Action[])[
 			() => highlighter.Ranges[1] = new TextRange(1, 3), () => highlighter.Foreground = brushes[1], () => brushes[1].Color = Orange,
@@ -258,7 +266,7 @@ public sealed class TextHighlighterTests
 				Frame(i);
 		});
 		text.Visual.Content.ShouldBeSameAs(content);
-		content.Shape().ShouldBeSameAs(shaped);
+		(shaper.Shapes, shaper.Measures).ShouldBe((shapes, measures));
 
 		void Frame(int i)
 		{
@@ -299,6 +307,57 @@ public sealed class TextHighlighterTests
 		highlighter.Ranges[0] = new TextRange(1, 1);
 		panel.Children.Add(first);
 		Painted(root).ShouldBe("...b");
+	}
+
+	[Test]
+	public void A_highlighter_that_is_put_in_anothers_place_or_cleared_away_is_listened_to_no_more()
+	{
+		var (first, second) = (Highlighter(Orange, new TextRange(0, 1)), Highlighter(Blue, new TextRange(1, 1)));
+		var text = Text("ab", first);
+		var root = Root(text);
+		text.TextHighlighters[0] = second;
+		(first.ListenerCount, second.ListenerCount).ShouldBe((0, 1));
+		Painted(root).ShouldBe(".b");
+
+		// There twice, and taken away once
+		text.TextHighlighters.Add(second);
+		text.TextHighlighters.RemoveAt(0);
+		second.Ranges[0] = new TextRange(0, 1);
+		Painted(root).ShouldBe("b.");
+
+		text.TextHighlighters.Clear();
+		second.ListenerCount.ShouldBe(0);
+		Painted(root).ShouldBe("..");
+	}
+
+	/// <summary>Writes from right to left, with a glyph for every two characters.</summary>
+	private sealed class PairShaper : ITextShaper
+	{
+		public float Shape(ReadOnlySpan<char> text, IGlyphSource source, FontFeatureSet features, List<ShapedGlyph> output)
+		{
+			var pen = 0f;
+			for (var i = (text.Length - 1) / 2 * 2; i >= 0; i -= 2)
+			{
+				if (source.TryGetGlyph(text[i], out var glyph))
+					output.Add(new ShapedGlyph(glyph, pen, 0f, 0f, i));
+				pen += source.Advance(text[i]);
+			}
+			return pen;
+		}
+
+		public float Measure(ReadOnlySpan<char> text, IGlyphSource source, FontFeatureSet features) => Shape(text, source, features, []);
+	}
+
+	[Test]
+	[Arguments(2, 1, ".o.")]
+	[Arguments(3, 1, "...")]
+	[Arguments(3, 2, "o..")]
+	[Arguments(0, 3, ".oo")]
+	public void A_glyph_is_painted_as_the_first_of_its_characters_whichever_way_they_are_written(int start, int length, string expected)
+	{
+		var root = Root(Text("abcdef", Highlighter(Orange, new TextRange(start, length))));
+		root.Font = ShapedRunCacheTests.StandaloneAtlas(new PairShaper());
+		Painted(root).ShouldBe(expected);
 	}
 
 	[Test]
