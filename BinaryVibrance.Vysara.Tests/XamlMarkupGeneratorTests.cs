@@ -235,10 +235,18 @@ public sealed class XamlMarkupGeneratorTests
 	/// <summary>A view needn't name its base in its code-behind, the only half of it the generator sees. This view's is its
 	/// root's type; another view's can't be told, so what a style for it sets is let through.</summary>
 	[Test]
-	[Arguments("local:V", "Canvas.Left", true)]
-	[Arguments("local:Card", "Canvas.Left", true)]
-	[Arguments("local:V", "vysara:TextEffects.OutlineThickness", false)] // a ContentControl, so no TextBlock
-	public void A_style_for_a_view_whose_code_behind_names_no_base_sets_what_the_view_may_take(string type, string property, bool takes)
+	[Arguments("local:V", "Canvas.Left", null)]
+	[Arguments("local:Card", "Canvas.Left", null)]
+	[Arguments("local:V", "vysara:TextEffects.OutlineThickness", "VYSARA004")] // a ContentControl, so no TextBlock
+	[Arguments("local:V", "FrameworkElement.Width", null)]
+	[Arguments("local:V", "Control.Padding", null)]
+	[Arguments("local:Card", "FrameworkElement.Width", null)]
+	[Arguments("local:Card", "Control.Padding", null)]
+	[Arguments("local:V", "TextBlock.FontSize", "VYSARA018")]
+	[Arguments("local:Card", "TextBlock.FontSize", "VYSARA018")] // sealed, so no view is one
+	[Arguments("local:V", "Width", null)]
+	[Arguments("local:V", "RadiusX", "VYSARA018")]
+	public void A_style_for_a_view_whose_code_behind_names_no_base_sets_what_the_view_may_take(string type, string property, string? id)
 	{
 		const string codeBehind = "namespace Demo { public partial class V { } public partial class Card { } }";
 		var xaml = $"""
@@ -252,7 +260,7 @@ public sealed class XamlMarkupGeneratorTests
 			  </ContentControl.Resources>
 			</ContentControl>
 			""";
-		XamlGeneratorHarness.Run(xaml, codeBehind).DiagnosticIds().ShouldBe(takes ? [] : ["VYSARA004"]);
+		XamlGeneratorHarness.Run(xaml, codeBehind).DiagnosticIds().ShouldBe(id is null ? [] : [id]);
 		XamlGeneratorHarness.CompileErrors(xaml, codeBehind).ShouldBeEmpty();
 	}
 
@@ -263,6 +271,25 @@ public sealed class XamlMarkupGeneratorTests
 		var xaml = View(string.Format(InDataTemplate,
 			"<local:Card><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\" /></VisualStateManager.VisualStateGroups></local:Card>"));
 		XamlGeneratorHarness.Run(xaml, "namespace Demo { public partial class V { } public partial class Card { } }").Diagnostics.ShouldBeEmpty();
+	}
+
+	/// <summary>Such a view has resources, named through its own type or a base it may have. That is no sealed type, so it is
+	/// never a <c>Grid</c>.</summary>
+	[Test]
+	[Arguments("<local:Card.Resources><Style TargetType=\"Border\" /></local:Card.Resources>", null)]
+	[Arguments("<FrameworkElement.Resources><Style TargetType=\"Border\" /></FrameworkElement.Resources>", null)]
+	[Arguments("<ContentControl.Resources><Style TargetType=\"Border\" /></ContentControl.Resources>", null)]
+	[Arguments("<Grid.Resources />", "VYSARA004")]
+	[Arguments("<Grid.ColumnDefinitions><ColumnDefinition /></Grid.ColumnDefinitions>", "VYSARA004")]
+	[Arguments("<Nope.Resources />", "VYSARA003")]
+	[Arguments("<SolidColorBrush.Resources />", "VYSARA004")]
+	public void A_property_element_of_a_view_whose_code_behind_names_no_base(string propertyElement, string? id)
+	{
+		const string codeBehind = "namespace Demo { public partial class V { } public partial class Card { } }";
+		var xaml = View(string.Format(InDataTemplate, $"<local:Card>{propertyElement}</local:Card>"));
+		XamlGeneratorHarness.Run(xaml, codeBehind).DiagnosticIds().ShouldBe(id is null ? [] : [id]);
+		XamlGeneratorHarness.CompileErrors(xaml, codeBehind, unseen: "namespace Demo { partial class Card : BinaryVibrance.Vysara.Controls.ContentControl { } }")
+			.ShouldBeEmpty();
 	}
 
 	/// <summary>A static helper that takes something else, named as an attached property's setter is, is not taken for the
@@ -321,6 +348,53 @@ public sealed class XamlMarkupGeneratorTests
 	[Arguments("<StackPanel.Resources><Style TargetType=\"TextBlock\"><Setter Property=\"vysara:TextEffects.OutlineBrush\"><Setter.Value><Nope /></Setter.Value></Setter></Style></StackPanel.Resources>")]
 	public void An_object_of_no_known_type_for_an_attached_property_is_VYSARA003(string body) =>
 		Fails(body).Id.ShouldBe("VYSARA003");
+
+	/// <summary>A style sets only what its TargetType has, whether the property is named alone or through the type that has
+	/// it.</summary>
+	[Test]
+	[Arguments("Border", "TextBlock.FontSize", "'BinaryVibrance.Vysara.Controls.Border'")]
+	[Arguments("Border", "FontSize", "'BinaryVibrance.Vysara.Controls.Border'")]
+	[Arguments("Border", "local:Tile.Kept", "'BinaryVibrance.Vysara.Controls.Border'")] // attached, but its setter is private
+	[Arguments("FrameworkElement", "Control.Background", "'BinaryVibrance.Vysara.FrameworkElement'")] // a Button is one, but not every one has it
+	public void A_property_set_by_a_style_whose_TargetType_does_not_have_it_is_VYSARA018_at_its_line(string target, string property, string on)
+	{
+		var diagnostic = Fails($"""
+			<StackPanel.Resources>
+			  <Style x:Key="S" TargetType="{target}">
+			    <Setter Value="1"
+			            Property="{property}" />
+			  </Style>
+			</StackPanel.Resources>
+			""");
+		diagnostic.Id.ShouldBe("VYSARA018");
+		diagnostic.GetMessage().ShouldBe($"Setter Property '{property}' does not resolve to a dependency property '{property}Property' on {on}");
+		Line(diagnostic).ShouldBe(BodyLine + 3);
+	}
+
+	/// <summary>A property element for a property its object doesn't have, one with a grammar of its own included, names the
+	/// object and not the type that has the property; one named through a type that doesn't have it either, a base of the
+	/// object's own included, names that type.</summary>
+	[Test]
+	[Arguments("<StackPanel>\n<Grid.ColumnDefinitions><ColumnDefinition /></Grid.ColumnDefinitions>\n</StackPanel>", "'BinaryVibrance.Vysara.Controls.StackPanel' has no settable property 'Grid.ColumnDefinitions'")]
+	[Arguments("<StackPanel>\n<Grid.RowDefinitions><RowDefinition /></Grid.RowDefinitions>\n</StackPanel>", "'BinaryVibrance.Vysara.Controls.StackPanel' has no settable property 'Grid.RowDefinitions'")]
+	[Arguments("<Border><Border.Background><SolidColorBrush>\n<SolidColorBrush.Resources><Style x:Key=\"S\" TargetType=\"Border\" /></SolidColorBrush.Resources>\n</SolidColorBrush></Border.Background></Border>", "'BinaryVibrance.Vysara.Media.SolidColorBrush' has no settable property 'Resources'")]
+	[Arguments("<Border><Border.Background><SolidColorBrush>\n<Border.Resources />\n</SolidColorBrush></Border.Background></Border>", "'BinaryVibrance.Vysara.Media.SolidColorBrush' has no settable property 'Border.Resources'")]
+	[Arguments("<Border>\n<Button.Background>Red</Button.Background>\n</Border>", "'BinaryVibrance.Vysara.Controls.Border' has no settable property 'Button.Background'")]
+	[Arguments("<Border>\n<Grid.Resources />\n</Border>", "'BinaryVibrance.Vysara.Controls.Border' has no settable property 'Grid.Resources'")]
+	[Arguments("<Button>\n<Slider.Template><ControlTemplate><Border /></ControlTemplate></Slider.Template>\n</Button>", "'BinaryVibrance.Vysara.Controls.Button' has no settable property 'Slider.Template'")]
+	[Arguments("<ItemsControl>\n<ListView.ItemTemplate><DataTemplate><TextBlock /></DataTemplate></ListView.ItemTemplate>\n</ItemsControl>", "'BinaryVibrance.Vysara.Controls.ItemsControl' has no settable property 'ListView.ItemTemplate'")]
+	[Arguments("<ItemsControl>\n<ListView.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ListView.ItemsPanel>\n</ItemsControl>", "'BinaryVibrance.Vysara.Controls.ItemsControl' has no settable property 'ListView.ItemsPanel'")]
+	[Arguments("<ContentPresenter>\n<ContentControl.ContentTemplate><DataTemplate><TextBlock /></DataTemplate></ContentControl.ContentTemplate>\n</ContentPresenter>", "'BinaryVibrance.Vysara.Controls.ContentControl' has no settable property 'ContentTemplate'")]
+	[Arguments("<Border>\n<UIElement.Background>Red</UIElement.Background>\n</Border>", "'BinaryVibrance.Vysara.UIElement' has no settable property 'Background'")]
+	[Arguments("<Button>\n<UIElement.Template><ControlTemplate><Border /></ControlTemplate></UIElement.Template>\n</Button>", "'BinaryVibrance.Vysara.UIElement' has no settable property 'Template'")]
+	[Arguments("<Border>\n<vysara:GridSplitter.MinimumTrackSize>1</vysara:GridSplitter.MinimumTrackSize>\n</Border>", "'BinaryVibrance.Vysara.Controls.Border' has no settable property 'GridSplitter.MinimumTrackSize'")]
+	public void A_property_element_its_object_does_not_have_is_VYSARA004_at_its_line(string body, string message)
+	{
+		var diagnostic = Fails(body);
+		diagnostic.Id.ShouldBe("VYSARA004");
+		diagnostic.GetMessage().ShouldBe(message);
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
 
 	[Test]
 	public void The_text_effects_set_on_a_text_block()
@@ -391,6 +465,8 @@ public sealed class XamlMarkupGeneratorTests
 	[Test]
 	[Arguments("<Border><Border.Bogus>1</Border.Bogus></Border>", "VYSARA004")]
 	[Arguments("<Border><Nope.Prop>1</Nope.Prop></Border>", "VYSARA003")]
+	[Arguments("<Border><Nope.Resources /></Border>", "VYSARA003")]
+	[Arguments("<Button><Nope.Template><ControlTemplate><Border /></ControlTemplate></Nope.Template></Button>", "VYSARA003")]
 	[Arguments("<Border><Canvas.Bogus>1</Canvas.Bogus></Border>", "VYSARA004")]
 	[Arguments("<Border><Border.Padding /></Border>", "VYSARA020")]
 	[Arguments("<Border><Border.Child>text<TextBlock /></Border.Child></Border>", "VYSARA020")]

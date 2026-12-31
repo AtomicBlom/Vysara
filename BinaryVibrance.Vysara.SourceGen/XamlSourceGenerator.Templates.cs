@@ -17,64 +17,68 @@ partial class XamlSourceGenerator
 		var dot = localName.IndexOf('.');
 		var owner = localName.Substring(0, dot);
 		var prop = localName.Substring(dot + 1);
+		// A view whose base the generator can't see is taken for the element that it most likely is.
+		var unseen = BaseIsUnseen(gen, ownerType);
+		var isElement = unseen || gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(ownerType, frameworkElement);
+
+		// A property of this element, where Owner (in the property element's XML namespace) is its type, or a base, that has
+		// it: <Border.Background>, <StackPanel.Children>, <vysara:TestBadge.Content>.
+		var ns = propEl.Name.Namespace;
+		var named = ResolveType(gen.Compilation, ns, owner);
+		var isOwner = named is not null && IsAssignableTo(ownerType, named);
+		var member = isOwner && FindAnyProperty(named!, prop) is not null ? FindAnyProperty(ownerType, prop) : null;
 
 		// The forms with a grammar of their own.
 		switch (prop)
 		{
-			case "VisualStateGroups" when owner == "VisualStateManager" && (gen.FrameworkElementType is { } element && IsAssignableTo(ownerType, element) || BaseIsUnseen(gen, ownerType)):
+			case "VisualStateGroups" when owner == "VisualStateManager" && isElement:
 				EmitVisualStateGroups(gen, scope, ownerVar, propEl);
 				return;
-			case "Resources":
+			case "Resources" when member is not null
+				? member.SetMethod is not null && SymbolEqualityComparer.Default.Equals(member.Type, gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.ResourceDictionary"))
+				: unseen && (isOwner || named is { IsSealed: false } && FindAnyProperty(named, prop) is not null):
 				EmitResources(gen, scope, ownerVar, propEl);
 				return;
-			case "Template" when FindProperty(ownerType, "Template") is not null:
+			case "Template" when member is { SetMethod: not null }:
 				EmitControlTemplateProperty(gen, scope, ownerVar, ownerType, propEl);
 				return;
-			case "ItemTemplate" when FindProperty(ownerType, "ItemTemplate") is not null:
+			case "ItemTemplate" when member is { SetMethod: not null }:
 				EmitDataTemplateProperty(gen, scope, ownerVar, "ItemTemplate", propEl);
 				return;
-			case "ContentTemplate" when FindProperty(ownerType, "ContentTemplate") is not null:
+			case "ContentTemplate" when member is { SetMethod: not null }:
 				EmitDataTemplateProperty(gen, scope, ownerVar, "ContentTemplate", propEl);
 				return;
-			case "ItemsPanel" when FindProperty(ownerType, "ItemsPanel") is not null:
+			case "ItemsPanel" when member is { SetMethod: not null }:
 				EmitItemsPanelProperty(gen, scope, ownerVar, propEl);
 				return;
-			case "ColumnDefinitions" when owner == "Grid":
-				EmitGridDefinitions(gen, scope, ownerVar, propEl, "ColumnDefinitions");
-				return;
-			case "RowDefinitions" when owner == "Grid":
-				EmitGridDefinitions(gen, scope, ownerVar, propEl, "RowDefinitions");
+			case "ColumnDefinitions" or "RowDefinitions" when member is not null && ResolveType(gen.Compilation, "Grid") is { } grid && IsAssignableTo(ownerType, grid):
+				EmitGridDefinitions(gen, scope, ownerVar, propEl, prop);
 				return;
 		}
-
-		// A property of this element, where Owner (in the property element's XML namespace) is its type or a base:
-		// <Border.Background>, <StackPanel.Children>, <vysara:TestBadge.Content>.
-		var ns = propEl.Name.Namespace;
-		var ownsMember = ResolveType(gen.Compilation, ns, owner) is { } named && IsAssignableTo(ownerType, named);
-		if (ownsMember && FindAnyProperty(ownerType, prop) is { } member)
+		if (member is not null)
 		{
 			EmitMemberPropertyElement(gen, scope, ownerVar, ownerType, member, propEl);
 			return;
 		}
 
 		// Otherwise an attached property of the Owner type: <Grid.Row>, <vysara:Owner.Prop>.
-		if (FindAttachedSetter(gen, ns, owner, prop, out var attachedOwner) is { } setter)
+		if (FindAttachedSetter(gen, ns, owner, prop, out _) is { } setter)
 		{
 			if (AttachesTo(setter, ownerType))
-				EmitAttachedPropertyElement(gen, scope, ownerVar, attachedOwner!, setter, propEl);
+				EmitAttachedPropertyElement(gen, scope, ownerVar, named!, setter, propEl);
 			else
 				gen.Report(UnknownProperty, propEl, ownerType.ToDisplayString(), propEl.Name.LocalName);
 			return;
 		}
 
-		if (ownsMember)
-			gen.Report(UnknownProperty, propEl, ownerType.ToDisplayString(), prop);
-		else if (ns == ExtensionNs)
+		if (named is not null && FindAnyProperty(named, prop) is not null)
+			gen.Report(UnknownProperty, propEl, ownerType.ToDisplayString(), localName); // Owner has it, but this object is no Owner
+		else if (!isOwner && ns == ExtensionNs)
 			gen.Report(UnknownExtensionMember, propEl, localName);
-		else if (attachedOwner is null)
+		else if (named is null)
 			gen.Report(UnknownElement, propEl, owner);
 		else
-			gen.Report(UnknownProperty, propEl, attachedOwner.ToDisplayString(), prop);
+			gen.Report(UnknownProperty, propEl, named.ToDisplayString(), prop);
 	}
 
 	// Set a property the markup gives a value. Inside a ControlTemplate a dependency property takes it on its Template rung,
@@ -706,12 +710,12 @@ partial class XamlSourceGenerator
 				continue;
 			}
 
-			// Resolve Property to the dependency-property static field <TargetType>.<Property>Property, or for an attached
-			// property "Owner.Prop" (prefixed for the extension or a using: namespace) <Owner>.<Prop>Property, and convert
-			// the value for that property's type.
+			// Resolve Property to the dependency-property static field <TargetType>.<Property>Property, or for "Owner.Prop"
+			// (prefixed for the extension or a using: namespace) <Owner>.<Prop>Property, and convert the value for that
+			// property's type.
 			if (ResolveSetterProperty(gen, setterEl, targetType, propName, out var dpOwner) is not { } setterTarget)
 			{
-				gen.Report(BadSetterProperty, setterEl, propName, dpOwner);
+				gen.Report(BadSetterProperty, setterEl.Attribute("Property")!, propName, dpOwner);
 				continue;
 			}
 			var (dp, valueType) = setterTarget;
@@ -742,25 +746,35 @@ partial class XamlSourceGenerator
 	}
 
 	// A Setter's Property: the dependency-property field it names and the property's value type. "Prop" is looked up on
-	// the style's TargetType (with its CLR property giving the type); "Owner.Prop" is an attached property, looked up on
-	// Owner, typed by the field. Null when it does not resolve, with `owner` naming where it was looked for.
+	// the style's TargetType (with its CLR property giving the type); "Owner.Prop" is looked up on Owner, typed by the
+	// field, and is an attached property or one the TargetType has too, whichever class it is named through (Button.Background
+	// for a Slider is Control's). Null when it does not resolve, with `owner` naming where it was looked for.
 	private static (IFieldSymbol Field, ITypeSymbol ValueType)? ResolveSetterProperty(Gen gen, XElement setterEl, INamedTypeSymbol targetType, string propName, out string owner)
 	{
 		var dot = propName.LastIndexOf('.');
 		if (dot < 0)
 		{
 			owner = targetType.ToDisplayString();
-			return FindDependencyProperty(targetType, propName) is { } field && FindProperty(targetType, propName) is { } clr
+			// This view's class has what its root's type has too, which its code-behind needn't name as its base (StyledMayHave).
+			var type = FindDependencyProperty(targetType, propName) is null && gen.RootType is { IsSealed: false } root
+				&& SymbolEqualityComparer.Default.Equals(targetType, gen.PageType) ? root : targetType;
+			return FindDependencyProperty(type, propName) is { } field && FindProperty(type, propName) is { } clr
 				? (field, clr.Type)
 				: null;
 		}
 
 		var ownerName = propName.Substring(0, dot);
+		var property = propName.Substring(dot + 1);
 		var ownerType = ResolveTypeName(gen, setterEl, ownerName);
 		owner = ownerType?.ToDisplayString() ?? ownerName;
-		return ownerType is not null && FindDependencyProperty(ownerType, propName.Substring(dot + 1)) is { } attached && DependencyValueType(attached) is { } valueType
-			? (attached, valueType)
-			: null;
+		if (ownerType is null || FindDependencyProperty(ownerType, property) is not { } named || DependencyValueType(named) is not { } valueType)
+			return null;
+		if (!IsAttachedProperty(gen, named.ContainingType, property) && !StyledMayHave(gen, targetType, named.ContainingType))
+		{
+			owner = targetType.ToDisplayString();
+			return null;
+		}
+		return (named, valueType);
 	}
 
 	// <Setter.Value>: text converted for the property, or one object, made once and shared by every element the style

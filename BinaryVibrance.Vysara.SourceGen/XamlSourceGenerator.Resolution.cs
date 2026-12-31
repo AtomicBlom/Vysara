@@ -761,6 +761,19 @@ partial class XamlSourceGenerator
 		return BaseIsUnseen(gen, target);
 	}
 
+	// Whether the elements a style for `target` styles may have an ordinary property `declaring` declares, with a view's base
+	// found, or let through, as above. No view is of a sealed type.
+	private static bool StyledMayHave(Gen gen, INamedTypeSymbol target, INamedTypeSymbol declaring)
+	{
+		if (InheritsFrom(target, declaring))
+			return true;
+		if (declaring.IsSealed)
+			return false;
+		return SymbolEqualityComparer.Default.Equals(target, gen.PageType)
+			? gen.RootType is { IsSealed: false } root && InheritsFrom(root, declaring)
+			: BaseIsUnseen(gen, target);
+	}
+
 	// Whether `type` may derive from something the generator can't see: a class of the view's own assembly that names no base,
 	// as a view's code-behind may leave to its markup.
 	private static bool BaseIsUnseen(Gen gen, INamedTypeSymbol type) =>

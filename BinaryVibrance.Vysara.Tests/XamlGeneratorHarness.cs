@@ -85,13 +85,15 @@ internal static class XamlGeneratorHarness
 	/// <summary>
 	/// Run the generator, fold its generated sources back into the compilation, and return the C# <em>compile</em>
 	/// errors — proving the emitted code is not just the right text but actually compiles against the Vysara runtime.
+	/// <paramref name="unseen"/> is source the generator isn't shown, as the half of another view that is generated.
 	/// </summary>
-	public static Diagnostic[] CompileErrors(string xaml, string codeBehind, string xamlPath = "Test.xaml", MetadataReference[]? libraries = null)
+	public static Diagnostic[] CompileErrors(string xaml, string codeBehind, string xamlPath = "Test.xaml", MetadataReference[]? libraries = null,
+		string unseen = "")
 	{
 		var (driver, compilation) = Create(xaml, codeBehind, xamlPath, libraries);
 		var result = driver.RunGenerators(compilation).GetRunResult();
 		var withGenerated = compilation.AddSyntaxTrees(
-			result.Results.SelectMany(r => r.GeneratedSources).Select(s => s.SyntaxTree));
+			result.Results.SelectMany(r => r.GeneratedSources).Select(s => s.SyntaxTree).Append(CSharpSyntaxTree.ParseText(unseen)));
 		return [.. withGenerated.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)];
 	}
 
