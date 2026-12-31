@@ -21,7 +21,7 @@ partial class XamlSourceGenerator
 		// The forms with a grammar of their own.
 		switch (prop)
 		{
-			case "VisualStateGroups" when owner == "VisualStateManager" && gen.FrameworkElementType is { } element && IsAssignableTo(ownerType, element):
+			case "VisualStateGroups" when owner == "VisualStateManager" && (gen.FrameworkElementType is { } element && IsAssignableTo(ownerType, element) || BaseIsUnseen(gen, ownerType)):
 				EmitVisualStateGroups(gen, scope, ownerVar, propEl);
 				return;
 			case "Resources":
@@ -696,8 +696,9 @@ partial class XamlSourceGenerator
 				continue;
 			}
 			var (dp, valueType) = setterTarget;
-			// An attached property the style's elements can't take, as on such an element (EmitAttachedProperty).
-			if (AttachedSetter(dp.ContainingType, dp.Name.Substring(0, dp.Name.Length - "Property".Length)) is { } attached && !AttachesTo(attached, targetType))
+			// An attached property (Owner.Prop) the style's elements can't take, as on such an element (EmitAttachedProperty).
+			if (propName.Contains('.') && AttachedSetter(gen, dp.ContainingType, dp.Name.Substring(0, dp.Name.Length - "Property".Length)) is { } attached
+				&& !AttachesToStyled(gen, attached, targetType))
 			{
 				gen.Report(UnknownProperty, setterEl.Attribute("Property")!, targetType.ToDisplayString(), propName);
 				continue;

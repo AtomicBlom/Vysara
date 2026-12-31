@@ -435,7 +435,7 @@ partial class XamlSourceGenerator
 			}
 			// A step may name a more derived type than the object before it is declared to hold, as WinUI's
 			// (Border.Background).(SolidColorBrush.Color) does; the object found is checked when the animation begins.
-			if (current is not null && !IsAttachedProperty(declaring, step.Property) && !InheritsFrom(current, declaring) && !InheritsFrom(declaring, current))
+			if (current is not null && !IsAttachedProperty(gen, declaring, step.Property) && !InheritsFrom(current, declaring) && !InheritsFrom(declaring, current))
 			{
 				gen.Report(BadPropertyPath, attr, raw, $"'{declaring.Name}.{step.Property}' does not apply to a {current.Name}");
 				return false;
@@ -443,7 +443,7 @@ partial class XamlSourceGenerator
 			// An attached property applies to what its setter takes. That may be a more derived type than a property is declared
 			// to hold, as above, but the element the path starts from is of the type it is written as, or, for the view itself,
 			// of the view's class.
-			if (current is not null && AttachedSetter(declaring, step.Property) is { } setter
+			if (current is not null && AttachedSetter(gen, declaring, step.Property) is { } setter
 				&& setter.Parameters[0].Type is INamedTypeSymbol holder && !AttachesTo(setter, current)
 				&& !(i > 0 ? InheritsFrom(holder, current) : target?.Expr == "this" && gen.PageType is { } view && AttachesTo(setter, view)))
 			{
@@ -568,10 +568,13 @@ partial class XamlSourceGenerator
 	};
 
 	// An attached property's owner declares a static Set<Name>(target, value), as WinUI's do.
-	private static bool IsAttachedProperty(INamedTypeSymbol owner, string property) => AttachedSetter(owner, property) is not null;
+	private static bool IsAttachedProperty(Gen gen, INamedTypeSymbol owner, string property) => AttachedSetter(gen, owner, property) is not null;
 
-	private static IMethodSymbol? AttachedSetter(INamedTypeSymbol owner, string property) =>
-		owner.GetMembers("Set" + property).OfType<IMethodSymbol>().FirstOrDefault(m => m is { IsStatic: true, Parameters.Length: 2 });
+	// The setter an attached property is set through. One the generated class can't reach is none: markup can't set a property
+	// its owner keeps to itself, and a control may well have a private helper of that name for an ordinary property.
+	private static IMethodSymbol? AttachedSetter(Gen gen, INamedTypeSymbol owner, string property) =>
+		owner.GetMembers("Set" + property).OfType<IMethodSymbol>().FirstOrDefault(m => m is { IsStatic: true, Parameters.Length: 2 }
+			&& (gen.Compilation.IsSymbolAccessibleWithin(m, GeneratedClass(gen)) || InheritedByView(gen, m)));
 
 	private static bool InheritsFrom(INamedTypeSymbol type, INamedTypeSymbol baseType)
 	{
