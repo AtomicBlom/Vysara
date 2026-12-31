@@ -48,6 +48,20 @@ public sealed class DiagnosticsOffTests
 		view.Title.Text.ShouldBe("Off");
 	}
 
+	/// <summary>A style is checked against its base from the two types alone, so it still is, by name, in a trimmed and
+	/// AOT-compiled game.</summary>
+	[Test]
+	public void A_style_based_on_one_for_another_type_throws_naming_both()
+	{
+		var element = new Style { TargetType = typeof(FrameworkElement) };
+		var text = new Style { TargetType = typeof(TextBlock), BasedOn = element };
+
+		var error = Should.Throw<ArgumentException>(() => { _ = new Style { TargetType = typeof(Border), BasedOn = text }; });
+
+		error.Message.ShouldContain("BinaryVibrance.Vysara.Controls.Border");
+		error.Message.ShouldContain("BinaryVibrance.Vysara.Controls.TextBlock");
+	}
+
 	/// <summary>A view's {x:Bind}s, which reach members and dependency properties through generated code and nothing else,
 	/// read, follow and write back as a game ships, with no reflection to trim away.</summary>
 	[Test]
