@@ -40,6 +40,7 @@ public sealed class XamlSubsetContractTests
 				public static void SetTilt(Plate plate, float value) => plate.SetValue(TiltProperty, value);
 				public static readonly BinaryVibrance.Vysara.DependencyProperty<Plate, float> LeanProperty =
 					BinaryVibrance.Vysara.DependencyProperty.Register<Plate, float>("Lean", new BinaryVibrance.Vysara.PropertyMetadata<Plate, float>());
+				private static void SetKept(BinaryVibrance.Vysara.UIElement element, float value) { }
 			}
 			public struct Pair { public float A { get; set; } }
 			public sealed class Made : BinaryVibrance.Vysara.Controls.ContentControl { internal Made() { } }
@@ -233,6 +234,7 @@ public sealed class XamlSubsetContractTests
 		("an animation's path to a TextHighlighter through its text block", Highlighted("""<TextRange Length="1" />""").Replace("<TextBlock Text", "<TextBlock x:Name=\"Line\" Text") + States("""<ColorAnimation Storyboard.TargetName="Line" Storyboard.TargetProperty="(TextBlock.TextHighlighters)[0].(TextHighlighter.Foreground).(SolidColorBrush.Color)" To="Blue" />"""), "VYSARA021"),
 		("a TextHighlighter's Background, which Vysara does not paint", """<TextBlock Text="hi"><TextBlock.TextHighlighters><TextHighlighter Background="Red" /></TextBlock.TextHighlighters></TextBlock>""", "VYSARA004"),
 		("an object of the wrong type in an attached property's element", """<TextBlock Text="a"><vysara:TextEffects.OutlineBrush><Border /></vysara:TextEffects.OutlineBrush></TextBlock>""", "VYSARA020"),
+		("an attached property whose setter the view can't reach", """<Border local:Plate.Kept="1" />""", "VYSARA004"),
 		("an object of the wrong type in a style's <Setter.Value>", """<StackPanel.Resources><Style TargetType="TextBlock"><Setter Property="vysara:TextEffects.OutlineBrush"><Setter.Value><Border /></Setter.Value></Setter></Style></StackPanel.Resources>""", "VYSARA020"),
 		("an attached property set by a style whose TargetType it doesn't take", """<StackPanel.Resources><Style TargetType="Border"><Setter Property="vysara:TextEffects.OutlineThickness" Value="1" /></Style></StackPanel.Resources>""", "VYSARA004"),
 		("an attached property set by a style for a base of the type it takes", """<StackPanel.Resources><Style x:Key="S" TargetType="FrameworkElement"><Setter Property="vysara:TextEffects.OutlineThickness" Value="1" /></Style></StackPanel.Resources>""", "VYSARA004"),

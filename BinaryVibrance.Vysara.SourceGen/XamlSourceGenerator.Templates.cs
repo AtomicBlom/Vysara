@@ -17,7 +17,9 @@ partial class XamlSourceGenerator
 		var dot = localName.IndexOf('.');
 		var owner = localName.Substring(0, dot);
 		var prop = localName.Substring(dot + 1);
-		var isElement = gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(ownerType, frameworkElement);
+		// A view whose base the generator can't see is taken for the element that it most likely is.
+		var unseen = BaseIsUnseen(gen, ownerType);
+		var isElement = unseen || gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(ownerType, frameworkElement);
 
 		// A property of this element, where Owner (in the property element's XML namespace) is its type, or a base, that has
 		// it: <Border.Background>, <StackPanel.Children>, <vysara:TestBadge.Content>.
@@ -32,7 +34,7 @@ partial class XamlSourceGenerator
 			case "VisualStateGroups" when owner == "VisualStateManager" && isElement:
 				EmitVisualStateGroups(gen, scope, ownerVar, propEl);
 				return;
-			case "Resources" when member is not null && isElement:
+			case "Resources" when isElement && (member is not null || unseen && (isOwner || named is { IsSealed: false } && FindAnyProperty(named, prop) is not null)):
 				EmitResources(gen, scope, ownerVar, propEl);
 				return;
 			case "Template" when member is { SetMethod: not null }:
@@ -696,8 +698,9 @@ partial class XamlSourceGenerator
 				continue;
 			}
 			var (dp, valueType) = setterTarget;
-			// An attached property the style's elements can't take, as on such an element (EmitAttachedProperty).
-			if (AttachedSetter(dp.ContainingType, dp.Name.Substring(0, dp.Name.Length - "Property".Length)) is { } attached && !AttachesTo(attached, targetType))
+			// An attached property (Owner.Prop) the style's elements can't take, as on such an element (EmitAttachedProperty).
+			if (propName.Contains('.') && AttachedSetter(gen, dp.ContainingType, dp.Name.Substring(0, dp.Name.Length - "Property".Length)) is { } attached
+				&& !AttachesToStyled(gen, attached, targetType))
 			{
 				gen.Report(UnknownProperty, setterEl.Attribute("Property")!, targetType.ToDisplayString(), propName);
 				continue;
@@ -742,7 +745,7 @@ partial class XamlSourceGenerator
 		owner = ownerType?.ToDisplayString() ?? ownerName;
 		if (ownerType is null || FindDependencyProperty(ownerType, property) is not { } named || DependencyValueType(named) is not { } valueType)
 			return null;
-		if (!IsAttachedProperty(named.ContainingType, property) && !InheritsFrom(targetType, named.ContainingType))
+		if (!IsAttachedProperty(gen, named.ContainingType, property) && !StyledMayHave(gen, targetType, named.ContainingType))
 		{
 			owner = targetType.ToDisplayString();
 			return null;

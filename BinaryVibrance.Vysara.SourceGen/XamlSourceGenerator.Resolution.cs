@@ -732,12 +732,42 @@ partial class XamlSourceGenerator
 		return holder.TypeKind == TypeKind.Interface && target.AllInterfaces.Contains(holder, SymbolEqualityComparer.Default);
 	}
 
+	// Whether an attached property set through `setter` can be set on the elements a style for `target` styles. A view needn't
+	// name its base in its code-behind, the only half of it the generator can see: this view's is its root's type, and another
+	// view's can't be told here, so that one is let through, and throws as the style is applied if it can't take the property.
+	private static bool AttachesToStyled(Gen gen, IMethodSymbol setter, INamedTypeSymbol target)
+	{
+		if (AttachesTo(setter, target))
+			return true;
+		if (SymbolEqualityComparer.Default.Equals(target, gen.PageType))
+			return gen.RootType is { IsSealed: false } root && AttachesTo(setter, root);
+		return BaseIsUnseen(gen, target);
+	}
+
+	// Whether the elements a style for `target` styles may have an ordinary property `declaring` declares, with a view's base
+	// found, or let through, as above. No view is of a sealed type.
+	private static bool StyledMayHave(Gen gen, INamedTypeSymbol target, INamedTypeSymbol declaring)
+	{
+		if (InheritsFrom(target, declaring))
+			return true;
+		if (declaring.IsSealed)
+			return false;
+		return SymbolEqualityComparer.Default.Equals(target, gen.PageType)
+			? gen.RootType is { IsSealed: false } root && InheritsFrom(root, declaring)
+			: BaseIsUnseen(gen, target);
+	}
+
+	// Whether `type` may derive from something the generator can't see: a class of the view's own assembly that names no base,
+	// as a view's code-behind may leave to its markup.
+	private static bool BaseIsUnseen(Gen gen, INamedTypeSymbol type) =>
+		type.BaseType is { SpecialType: SpecialType.System_Object } && SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, gen.Compilation.Assembly);
+
 	// The static Set<Prop>(target, value) an attached property `Owner.Prop` is set through, with the owner resolved in XML
 	// namespace `ns`; null when either does not resolve, with `owner` null when the type itself is unknown.
 	private static IMethodSymbol? FindAttachedSetter(Gen gen, XNamespace ns, string ownerName, string property, out INamedTypeSymbol? owner)
 	{
 		owner = property.Length > 0 ? ResolveType(gen.Compilation, ns, ownerName) : null;
-		return owner?.GetMembers("Set" + property).OfType<IMethodSymbol>().FirstOrDefault(m => m is { IsStatic: true, Parameters.Length: 2 });
+		return owner is null ? null : AttachedSetter(gen, owner, property);
 	}
 
 	private static bool TryValidateName(Gen gen, Scope scope, XAttribute? nameAttr)

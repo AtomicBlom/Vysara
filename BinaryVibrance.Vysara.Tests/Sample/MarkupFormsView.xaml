@@ -31,6 +31,7 @@
 				<Setter Property="Canvas.Left">
 					<Setter.Value>12</Setter.Value>
 				</Setter>
+				<Setter Property="Canvas.Top" Value="{x:Static local:SampleStrings.Inset}" />
 			</Style>
 		</ResourceDictionary>
 	</StackPanel.Resources>
