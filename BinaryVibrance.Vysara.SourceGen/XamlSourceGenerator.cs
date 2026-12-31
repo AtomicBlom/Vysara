@@ -29,7 +29,8 @@ namespace BinaryVibrance.Vysara.SourceGen;
 /// element the template builds, attached while that element is in a live tree (<c>DataTemplate.SetBindings</c>).
 /// An event attribute wires <c>el.Event += this.Handler</c>.
 /// <c>{StaticResource key}</c> emits a <c>FindResource("key")</c> lookup through the markup ancestors that declared
-/// resources; <c>{x:Null}</c> and <c>{x:Static}</c> resolve at compile time.
+/// resources, and in a <c>DataTemplate</c> or an <c>ItemsPanelTemplate</c> a call of the delegate its factory is given to
+/// reach those above the template; <c>{x:Null}</c> and <c>{x:Static}</c> resolve at compile time.
 /// Converters are outside the supported subset and diagnose.
 /// </para>
 /// <para>
@@ -360,8 +361,12 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// root): what a storyboard's TargetName resolves to.
 		public Dictionary<string, (INamedTypeSymbol Type, string Expr)> NamedElements { get; } = [];
 		// The markup ancestors (and the current element) whose <X.Resources> are emitted, outermost first: where a
-		// {StaticResource} resolved during construction finds its key. A control template starts with the templated control.
+		// {StaticResource} finds its key. One written after an element or a template isn't there for it, as in WinUI. A control
+		// template starts with the templated control.
 		public List<string> ResourceOwners { get; init; } = [];
+		// In a DataTemplate or an ItemsPanelTemplate, the delegate its factory is given to find the resources of the elements
+		// the template is written inside (EmitOuterResources); null where none of them has any, and in the other scopes.
+		public string? OuterResources { get; init; }
 		public bool IsTemplate { get; init; }
 		public bool IsControlTemplate { get; init; }
 		// The {x:Bind}/{TemplateBinding} data-root expression (e.g. "__data" / "__tc") and its type, for a template.
@@ -773,13 +778,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 				continue;
 			}
 			// A child the content property can't take is reported here, not left to a C# error in generated code.
-			if (content is { } expected && ContentItemType(type, expected) is { } itemType
-				&& ResolveType(gen.Compilation, childEl.Name.Namespace == XNamespace.None ? Ui : childEl.Name.Namespace, childEl.Name.LocalName) is { } childType
-				&& !gen.Compilation.ClassifyConversion(childType, itemType).IsImplicit)
-			{
-				gen.Report(WrongChildType, childEl, type.Name, childType.Name, expected.Name, itemType.Name);
+			if (content is { } expected && ReportWrongChild(gen, type, expected, childEl))
 				continue;
-			}
 			var childVar = EmitElement(gen, scope, childEl);
 			if (childVar is null)
 				continue;

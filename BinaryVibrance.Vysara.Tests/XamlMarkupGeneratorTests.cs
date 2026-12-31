@@ -403,6 +403,21 @@ public sealed class XamlMarkupGeneratorTests
 		Line(diagnostic).ShouldBe(BodyLine);
 	}
 
+	/// <summary>The error is at the object, not at the property element, and names what the collection takes.</summary>
+	[Test]
+	public void An_object_a_collections_property_element_cant_take_is_VYSARA026_at_its_line()
+	{
+		var diagnostic = Fails("""
+			<StackPanel.Children>
+			  <TextBlock />
+			  <SolidColorBrush />
+			</StackPanel.Children>
+			""");
+		diagnostic.Id.ShouldBe("VYSARA026");
+		Line(diagnostic).ShouldBe(BodyLine + 2);
+		diagnostic.GetMessage().ShouldBe("'StackPanel' cannot hold a SolidColorBrush: its Children takes a UIElement");
+	}
+
 	// --- Value converters ---
 
 	[Test]
