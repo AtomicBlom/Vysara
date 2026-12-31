@@ -73,7 +73,6 @@ public sealed class ForeignCompositorTests
 		theirs.CreateRoot(UILayer.Default, compositor: foreign).Root.Content = Text();
 		ours.CreateRoot(UILayer.Default).Root.Content = Text();
 		Draw();
-		foreign.Corners.Count.ShouldBe(3 * 4);
 		Same();
 
 		var run = foreign.Run.ShouldNotBeNull();
@@ -102,7 +101,9 @@ public sealed class ForeignCompositorTests
 
 		void Same()
 		{
-			foreach (var (corner, vertex) in foreign.Corners.Zip(ours.DrawLists[0].Data.Vertices.ToArray()))
+			var vertices = ours.DrawLists[0].Data.Vertices.ToArray();
+			(foreign.Corners.Count, vertices.Length).ShouldBe((3 * 4, 3 * 4));
+			foreach (var (corner, vertex) in foreign.Corners.Zip(vertices))
 				Vector2.Distance(corner, vertex.Position).ShouldBeLessThan(1e-3f);
 		}
 	}

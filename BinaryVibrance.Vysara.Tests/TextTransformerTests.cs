@@ -130,7 +130,7 @@ public sealed class TextTransformerTests
 			told.Add(glyph.Origin);
 		})));
 		// To add the shadow's offset to these places and take it off again rounds, for several of the letters
-		(text.FontSize, text.TextAlignment, text.Width) = (18f, TextAlignment.Center, 333f);
+		(text.FontSize, text.TextAlignment) = (18f, TextAlignment.Center);
 		Draw(text);
 
 		origins.Count.ShouldBe(38);
