@@ -11,14 +11,14 @@ partial class XamlSourceGenerator
 {
 	// --- Property elements (<Owner.Prop> children): styles, templates, storyboards, visual states ---
 
-	private static void HandlePropertyElement(Gen gen, Scope scope, string ownerVar, INamedTypeSymbol ownerType, XElement propEl)
+	private static void HandlePropertyElement(Gen gen, Scope scope, string ownerVar, INamedTypeSymbol ownerType, HashSet<ISymbol> given, XElement propEl)
 	{
 		var localName = propEl.Name.LocalName; // "Owner.Prop"
 		var dot = localName.IndexOf('.');
 		var owner = localName.Substring(0, dot);
 		var prop = localName.Substring(dot + 1);
 		// A view whose base the generator can't see is taken for the element that it most likely is.
-		var unseen = BaseIsUnseen(gen, ownerType);
+		var unseen = WithUnseenBase(gen, ownerType) is not null;
 		var isElement = unseen || gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(ownerType, frameworkElement);
 
 		// A property of this element, where Owner (in the property element's XML namespace) is its type, or a base, that has
@@ -29,9 +29,13 @@ partial class XamlSourceGenerator
 		var member = isOwner && FindAnyProperty(named!, prop) is not null ? FindAnyProperty(ownerType, prop) : null;
 
 		// The forms with a grammar of their own.
+		if (member is { SetMethod: not null } && prop is "Template" or "ItemTemplate" or "ContentTemplate" or "ItemsPanel")
+			ReportIfGiven(gen, given, propEl, ownerType, member);
 		switch (prop)
 		{
 			case "VisualStateGroups" when owner == "VisualStateManager" && isElement:
+				if (FindAttachedSetter(gen, ns, owner, prop, out _) is { } groupsSetter)
+					ReportIfGiven(gen, given, propEl, ownerType, groupsSetter);
 				EmitVisualStateGroups(gen, scope, ownerVar, propEl);
 				return;
 			case "Resources" when member is not null
@@ -57,7 +61,7 @@ partial class XamlSourceGenerator
 		}
 		if (member is not null)
 		{
-			EmitMemberPropertyElement(gen, scope, ownerVar, ownerType, member, propEl);
+			EmitMemberPropertyElement(gen, scope, ownerVar, ownerType, given, member, propEl);
 			return;
 		}
 
@@ -65,7 +69,10 @@ partial class XamlSourceGenerator
 		if (FindAttachedSetter(gen, ns, owner, prop, out _) is { } setter)
 		{
 			if (AttachesTo(setter, ownerType))
+			{
+				ReportIfGiven(gen, given, propEl, ownerType, setter);
 				EmitAttachedPropertyElement(gen, scope, ownerVar, named!, setter, propEl);
+			}
 			else
 				gen.Report(UnknownProperty, propEl, ownerType.ToDisplayString(), propEl.Name.LocalName);
 			return;
@@ -131,7 +138,7 @@ partial class XamlSourceGenerator
 	// <Owner.Prop> for a property of the element: text is converted for the property's type, one object is assigned, and
 	// for a collection (a type with a one-argument Add) each object is added — the only form a get-only collection takes.
 	// Assigning needs a setter the generated class can reach, as an attribute does.
-	private static void EmitMemberPropertyElement(Gen gen, Scope scope, string ownerVar, INamedTypeSymbol ownerType, IPropertySymbol member, XElement propEl)
+	private static void EmitMemberPropertyElement(Gen gen, Scope scope, string ownerVar, INamedTypeSymbol ownerType, HashSet<ISymbol> given, IPropertySymbol member, XElement propEl)
 	{
 		var children = ObjectChildren(propEl);
 		var text = TextContent(propEl);
@@ -142,8 +149,12 @@ partial class XamlSourceGenerator
 				gen.Report(BadPropertyElement, propEl, $"{propEl.Name.LocalName} (needs a value, or objects for a collection)");
 			else if (unassignable is not null)
 				gen.Report(OutsideSubset, propEl, $"Setting {ownerType.Name}.{member.Name}", unassignable);
-			else if (ConvertOrReport(gen, propEl, member.Type, text, member.Name, member) is { } code)
-				EmitSet(gen, scope, propEl, member.ContainingType, ownerVar, member, code);
+			else
+			{
+				ReportIfGiven(gen, given, propEl, ownerType, member);
+				if (ConvertOrReport(gen, propEl, member.Type, text, member.Name, member) is { } code)
+					EmitSet(gen, scope, propEl, member.ContainingType, ownerVar, member, code);
+			}
 			return;
 		}
 		if (text is not null)
@@ -156,8 +167,12 @@ partial class XamlSourceGenerator
 		{
 			if (unassignable is not null)
 				gen.Report(OutsideSubset, propEl, $"Setting {ownerType.Name}.{member.Name}", unassignable);
-			else if (EmitElement(gen, scope, children[0]) is { } childVar)
-				EmitSet(gen, scope, propEl, member.ContainingType, ownerVar, member, childVar);
+			else
+			{
+				ReportIfGiven(gen, given, propEl, ownerType, member);
+				if (EmitElement(gen, scope, children[0]) is { } childVar)
+					EmitSet(gen, scope, propEl, member.ContainingType, ownerVar, member, childVar);
+			}
 			return;
 		}
 		if (!IsAddable(member.Type))
@@ -165,6 +180,7 @@ partial class XamlSourceGenerator
 			gen.Report(BadPropertyElement, propEl, $"{propEl.Name.LocalName} (takes one {member.Type.Name})");
 			return;
 		}
+		given.Add(member);
 		var collection = new ContentTarget(member.Name, IsCollection: true);
 		foreach (var child in children)
 		{
@@ -351,11 +367,15 @@ partial class XamlSourceGenerator
 				}
 			}
 			XElement? sbEl = null;
+			var eased = false;
 			foreach (var child in ObjectChildren(transitionEl))
 			{
 				var local = child.Name.LocalName;
-				if (local == "VisualTransition.GeneratedEasingFunction")
+				if (local == "VisualTransition.GeneratedEasingFunction" && !eased)
+				{
+					eased = true;
 					EmitEasingFunction(gen, scope, $"{transitionVar}.GeneratedEasingFunction", child);
+				}
 				else if (local == "Storyboard" && sbEl is null)
 					sbEl = child;
 				else if (local == "VisualTransition.Storyboard" && sbEl is null)
@@ -628,7 +648,8 @@ partial class XamlSourceGenerator
 
 			// The merged list is rebuilt on every InitializeComponent, so a hot-reload rebuild does not merge twice. Each
 			// dictionary joins the list before it is filled, so a style can be BasedOn one declared earlier in it.
-			scope.Emit($"{ownerVar}.Resources.MergedDictionaries.Clear();");
+			if (scope.MergedOwners.Add(ownerVar))
+				scope.Emit($"{ownerVar}.Resources.MergedDictionaries.Clear();");
 			foreach (var mergedEl in ObjectChildren(resEl))
 			{
 				if (mergedEl.Name.LocalName != "ResourceDictionary")
@@ -669,8 +690,11 @@ partial class XamlSourceGenerator
 			"ControlTemplate" => ControlTemplateValue(gen, resEl, gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.Controls.Control")!),
 			_ => EmitElement(gen, scope, resEl),
 		};
-		if (valueVar is not null)
-			scope.Emit($"{dictionaryExpr}.Add({Quote(key)}, {valueVar});");
+		if (valueVar is null)
+			return;
+		scope.Emit($"{dictionaryExpr}.Add({Quote(key)}, {valueVar});");
+		scope.KeyedResources.Add(new KeyedResource(ownerVar, dictionaryExpr, key,
+			resEl.Name.LocalName == "Style" ? ResolveTypeName(gen, resEl, resEl.Attribute("TargetType")?.Value) : null));
 	}
 
 	// A dictionary loaded from a file (Source="…") needs that file at runtime, which an inline-only subset cannot give.
@@ -682,6 +706,7 @@ partial class XamlSourceGenerator
 
 	private static string? EmitStyle(Gen gen, Scope scope, string ownerVar, XElement styleEl)
 	{
+		ReportOtherAttributes(gen, styleEl, " (a Style takes a TargetType, a BasedOn and an x:Key)", "TargetType", "BasedOn", X + "Key");
 		var targetType = ResolveTypeName(gen, styleEl, styleEl.Attribute("TargetType")?.Value);
 		if (targetType is null) { gen.Report(BadPropertyElement, styleEl, "Style (needs a resolvable TargetType)"); return null; }
 
@@ -691,7 +716,11 @@ partial class XamlSourceGenerator
 		if (styleEl.Attribute("BasedOn") is { } basedOn)
 		{
 			if (IsMarkup(basedOn.Value, out var basedOnInner) && TryParseStaticResource(basedOnInner, out var baseKey))
+			{
+				if (UnfitBase(gen, scope, ownerVar, targetType, baseKey) is { } unfit)
+					gen.Report(InvalidLiteral, basedOn, basedOn.Value.Trim(), "BasedOn", "BinaryVibrance.Vysara.Style", $"a style for {targetType.Name} or a base of it; {unfit}");
 				basedOnInit = $" BasedOn = ({ResourceLookup(scope, ownerVar, baseKey)}) as global::BinaryVibrance.Vysara.Style,";
+			}
 			else
 				gen.Report(UnsupportedMarkup, basedOn, $"BasedOn=\"{basedOn.Value.Trim()}\" (a base style is named with {{StaticResource Key}})");
 		}
@@ -701,9 +730,16 @@ partial class XamlSourceGenerator
 		foreach (var setterEl in ObjectChildren(styleEl))
 		{
 			if (setterEl.Name.LocalName != "Setter") { gen.Report(BadPropertyElement, setterEl, setterEl.Name.LocalName); continue; }
+			if (setterEl.Attribute("Target") is { } target)
+			{
+				gen.Report(OutsideSubset, target, "'Target' on a style's Setter", " (a style's Setter names its property with Property, as Property=\"Opacity\")");
+				continue;
+			}
+			ReportOtherAttributes(gen, setterEl, " (a style's Setter takes a Property and a Value)", "Property", "Value");
 			var propName = setterEl.Attribute("Property")?.Value;
 			var valueAttr = setterEl.Attribute("Value");
-			var valueEl = setterEl.Elements().FirstOrDefault(e => e.Name.LocalName == "Setter.Value");
+			if (!TrySetterValueElement(gen, setterEl, out var valueEl))
+				continue;
 			if (propName is null || (valueAttr is null) == (valueEl is null))
 			{
 				gen.Report(BadPropertyElement, setterEl, "Setter (needs Property, and Value as an attribute or a <Setter.Value>)");
@@ -745,6 +781,25 @@ partial class XamlSourceGenerator
 		return styleVar;
 	}
 
+	// Why the resource a BasedOn names can't be the base of a style for `targetType`, as in WinUI: it is no style, or a style
+	// for a type that isn't `targetType` or a base of it, whose setters may name properties the elements don't have. Null
+	// where it can be, or where this scope has written no resource with the key: the lookup then finds one at run time, if at
+	// all, in a dictionary that isn't seen here (above a template, or the application's).
+	private static string? UnfitBase(Gen gen, Scope scope, string ownerVar, INamedTypeSymbol targetType, string key)
+	{
+		foreach (var owner in scope.ResourceOwners.AsEnumerable().Reverse().Prepend(ownerVar))
+		{
+			// As ResourceDictionary.TryFind looks: the element's own dictionary, then those merged into it, the last first.
+			var held = scope.KeyedResources.Where(r => r.Owner == owner && r.Key == key).ToList();
+			if ((held.LastOrDefault(r => r.Dictionary == $"{owner}.Resources") ?? held.LastOrDefault()) is not { } found)
+				continue;
+			if (found.StyleFor is not { } baseType)
+				return $"'{key}' is no style";
+			return StyledMayHave(gen, targetType, baseType) ? null : $"'{key}' is for {baseType.Name}";
+		}
+		return null;
+	}
+
 	// A Setter's Property: the dependency-property field it names and the property's value type. "Prop" is looked up on
 	// the style's TargetType (with its CLR property giving the type); "Owner.Prop" is looked up on Owner, typed by the
 	// field, and is an attached property or one the TargetType has too, whichever class it is named through (Button.Background
@@ -775,6 +830,26 @@ partial class XamlSourceGenerator
 			return null;
 		}
 		return (named, valueType);
+	}
+
+	// The <Setter.Value> a Setter holds, a style's or a visual state's, or null where it has none. Anything else in it, a
+	// second one included, is reported, and the result is then false: the setter is left at that, since a value it lacks is
+	// most likely what was written there without a <Setter.Value>.
+	private static bool TrySetterValueElement(Gen gen, XElement setterEl, out XElement? valueEl)
+	{
+		valueEl = null;
+		var ok = true;
+		foreach (var child in ObjectChildren(setterEl))
+		{
+			if (child.Name.LocalName == "Setter.Value" && valueEl is null)
+			{
+				valueEl = child;
+				continue;
+			}
+			gen.Report(BadPropertyElement, child, $"Setter holding a {child.Name.LocalName} (it takes one Setter.Value)");
+			ok = false;
+		}
+		return ok;
 	}
 
 	// <Setter.Value>: text converted for the property, or one object, made once and shared by every element the style
