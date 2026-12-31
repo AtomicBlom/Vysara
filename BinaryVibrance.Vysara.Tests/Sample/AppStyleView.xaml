@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+	A style in a control's template based on one from the application, AppCard, which nothing in this file supplies: the
+	template finds it above the control once the view is in the application's tree. StyleTests runs it.
+-->
+<ContentControl xmlns="https://github.com/AtomicBlom/Vysara/ui"
+				xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+				x:Class="BinaryVibrance.Vysara.Tests.Sample.AppStyleView">
+	<ContentControl.Template>
+		<ControlTemplate TargetType="ContentControl">
+			<StackPanel>
+				<StackPanel.Resources>
+					<Style x:Key="Card" TargetType="Border" BasedOn="{StaticResource AppCard}">
+						<Setter Property="Height" Value="20" />
+					</Style>
+				</StackPanel.Resources>
+				<Border Style="{StaticResource Card}" />
+			</StackPanel>
+		</ControlTemplate>
+	</ContentControl.Template>
+</ContentControl>
