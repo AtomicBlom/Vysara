@@ -400,9 +400,9 @@ partial class XamlSourceGenerator
 
 	// A {StaticResource key} lookup made while the tree is being built. No element is parented until its subtree is done,
 	// so `fromVar`'s own Parent chain does not reach the markup ancestors yet: the lookup asks `fromVar`, then each markup
-	// ancestor that has resources, innermost first, and in a DataTemplate or an ItemsPanelTemplate then what is above the
-	// template (EmitOuterResources). Each FindResource also walks that element's runtime Parent chain, which is how a
-	// ControlTemplate reaches the resources above the control it templates. Null for `fromVar` is an object that is no
+	// ancestor whose resources are already emitted, innermost first, and in a DataTemplate or an ItemsPanelTemplate then what
+	// is above the template (EmitOuterResources). Each FindResource also walks that element's runtime Parent chain, which is
+	// how a ControlTemplate reaches the resources above the control it templates. Null for `fromVar` is an object that is no
 	// element (a brush's stop, a TextHighlighter), which has no resources and no parent of its own.
 	private static string ResourceLookup(Scope scope, string? fromVar, string key)
 	{
@@ -417,11 +417,11 @@ partial class XamlSourceGenerator
 	}
 
 	// The delegate a DataTemplate or an ItemsPanelTemplate written in `scope` finds the resources above it with: the
-	// dictionaries of its markup ancestors, innermost first, then whatever `scope` itself was given. WinUI resolves a
-	// template's {StaticResource}s from where the template is written, not from where what it builds is shown, so each ancestor
-	// is asked for its own dictionary alone: its FindResource would go on up the run-time tree, through the templates of the
-	// controls between. Only the control a ControlTemplate is applied to is asked for what is above it, since that is where its
-	// template finds everything. Null where nothing above has resources.
+	// dictionaries its markup ancestors have by then, innermost first, then whatever `scope` itself was given. WinUI resolves
+	// a template's {StaticResource}s from where the template is written, not from where what it builds is shown, so each
+	// ancestor is asked for its own dictionary alone: its FindResource would go on up the run-time tree, through the templates
+	// of the controls between. Only the control a ControlTemplate is applied to is asked for what is above it, since that is
+	// where its template finds everything. Null where nothing above has resources.
 	private static string? EmitOuterResources(Gen gen, Scope scope)
 	{
 		var control = scope.IsControlTemplate ? scope.DataRootExpr : null;

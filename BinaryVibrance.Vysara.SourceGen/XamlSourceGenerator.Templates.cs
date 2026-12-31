@@ -602,6 +602,7 @@ partial class XamlSourceGenerator
 		}
 
 		scope.Emit($"{ownerVar}.Resources ??= new global::BinaryVibrance.Vysara.ResourceDictionary();");
+		scope.ResourceOwners.Add(ownerVar);
 		foreach (var resEl in items)
 		{
 			if (resEl.Name.LocalName != "ResourceDictionary.MergedDictionaries")

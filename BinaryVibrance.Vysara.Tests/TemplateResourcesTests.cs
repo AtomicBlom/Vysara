@@ -7,8 +7,8 @@ namespace BinaryVibrance.Vysara.Tests;
 
 /// <summary>
 /// End to end over the build-time-generated <c>Sample/TemplateResourcesView.xaml</c>: a {StaticResource} in a DataTemplate
-/// or an ItemsPanelTemplate finds the resources of the elements the template is written inside, innermost first, as WinUI's
-/// does, whenever its rows are built and wherever they are shown.
+/// or an ItemsPanelTemplate finds the resources written before the template on the elements it is written inside, innermost
+/// first, as WinUI's does, whenever its rows are built and wherever they are shown.
 /// </summary>
 public sealed class TemplateResourcesTests
 {
@@ -68,9 +68,9 @@ public sealed class TemplateResourcesTests
 	}
 
 	[Test]
-	public void A_template_finds_resources_written_after_it_on_the_element_it_is_set_on()
+	public void A_template_takes_a_resource_written_before_it_over_a_nearer_one_written_after_it()
 	{
-		((Border)Row(Live().After)).Background.SolidColor().ShouldBe(HdrColor.FromRgb(0x33, 0xCC, 0x66));
+		((Border)Row(Live().After)).Background.SolidColor().ShouldBe(Ink);
 	}
 
 	/// <summary>The row is shown inside a frame whose own template has an Ink, which the row's template isn't written

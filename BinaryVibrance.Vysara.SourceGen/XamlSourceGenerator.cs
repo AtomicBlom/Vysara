@@ -360,10 +360,9 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// Each x:Name'd element's type and the expression that reaches it (a field, a local, or `this` for an unsealed
 		// root): what a storyboard's TargetName resolves to.
 		public Dictionary<string, (INamedTypeSymbol Type, string Expr)> NamedElements { get; } = [];
-		// The markup ancestors (and the current element) that have <X.Resources>, outermost first: where a {StaticResource}
-		// finds its key. One that writes them after some of its children counts for those too: they aren't there yet as the
-		// child is built, but are by the time a template in it builds its rows. A control template starts with the templated
-		// control.
+		// The markup ancestors (and the current element) whose <X.Resources> are emitted, outermost first: where a
+		// {StaticResource} finds its key. One written after an element or a template isn't there for it, as in WinUI. A control
+		// template starts with the templated control.
 		public List<string> ResourceOwners { get; init; } = [];
 		// In a DataTemplate or an ItemsPanelTemplate, the delegate its factory is given to find the resources of the elements
 		// the template is written inside (EmitOuterResources); null where none of them has any, and in the other scopes.
@@ -759,11 +758,9 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		}
 
 		// Child elements flow into the type's content property ([ContentProperty], else the name convention). A
-		// <X.Resources> among them makes this element a resource owner for its subtree only.
+		// <X.Resources> among them makes this element a resource owner for the rest of its subtree only.
 		var content = ContainerKind(type);
-		var ownsResources = el.Elements().Any(static e => e.Name.LocalName.EndsWith(".Resources", StringComparison.Ordinal) && !IsIgnorable(e, e.Name.Namespace));
-		if (ownsResources)
-			scope.ResourceOwners.Add(var);
+		var resourceDepth = scope.ResourceOwners.Count;
 		List<XElement>? stateGroups = null;
 		foreach (var childEl in el.Elements())
 		{
@@ -798,8 +795,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 			foreach (var groups in stateGroups)
 				HandlePropertyElement(gen, scope, var, type, groups);
 		}
-		if (ownsResources)
-			scope.ResourceOwners.RemoveAt(scope.ResourceOwners.Count - 1);
+		scope.ResourceOwners.RemoveRange(resourceDepth, scope.ResourceOwners.Count - resourceDepth);
 
 		foreach (var textNode in el.Nodes().OfType<XText>())
 		{

@@ -73,15 +73,15 @@
 			</ItemsControl.ItemTemplate>
 		</ItemsControl>
 
-		<!-- Resources written after the template that names them, on the element the template is set on. -->
+		<!-- An Ink nearer to the template than the panel's but written after it, which the template doesn't take, as in WinUI. -->
 		<ItemsControl x:Name="After" ItemsSource="{x:Bind Rows}">
 			<ItemsControl.ItemTemplate>
 				<DataTemplate>
-					<Border Background="{StaticResource Late}" />
+					<Border Background="{StaticResource Ink}" />
 				</DataTemplate>
 			</ItemsControl.ItemTemplate>
 			<ItemsControl.Resources>
-				<SolidColorBrush x:Key="Late" Color="#33CC66" />
+				<SolidColorBrush x:Key="Ink" Color="#33CC66" />
 			</ItemsControl.Resources>
 		</ItemsControl>
 
