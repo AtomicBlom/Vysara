@@ -372,8 +372,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// the template is written inside (EmitOuterResources); null where none of them has any, and in the other scopes.
 		public string? OuterResources { get; init; }
 		// The elements built here whose resources C# may fill before the markup does: the view itself, by its code-behind or its
-		// base class before InitializeComponent, and an application's own control, by its constructor. The markup can't tell
-		// which keys those hold.
+		// base class before InitializeComponent, an application's own control, by its constructor, and any element that an
+		// application's attached property or a style has been set on (NoteCodeRuns). The markup can't tell which keys those hold.
 		public HashSet<string> FilledByCode { get; } = [];
 		// The scope a DataTemplate or an ItemsPanelTemplate is written in, whose owners its OuterResources ask; null for the
 		// other scopes, a ControlTemplate's among them, since its keys are found from the control it is applied to.
@@ -687,7 +687,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 
 		if (hasName)
 			scope.NamedElements[nameAttr!.Value] = (type, var);
-		if (var == "this" || !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, gen.FrameworkElementType?.ContainingAssembly))
+		if (var == "this" || IsOutsideVysara(gen, type))
 			scope.FilledByCode.Add(var);
 		RecordElementSource(gen, scope, el, type, var);
 

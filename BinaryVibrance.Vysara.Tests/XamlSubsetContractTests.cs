@@ -277,6 +277,7 @@ public sealed class XamlSubsetContractTests
 		("x:Uid, whose text shows as the markup writes it", """<TextBlock x:Uid="Greeting" Text="hi" />""", "VYSARA013"),
 		("x:Uid on an animation", States("""<DoubleAnimation x:Uid="Fade" Storyboard.TargetName="Box" Storyboard.TargetProperty="Opacity" To="0.5" />"""), "VYSARA013"),
 		("a {StaticResource} whose key is written only after it, on an application's own control, which may have one of its own", """<local:Plate Background="{StaticResource Late}" /><StackPanel.Resources><SolidColorBrush x:Key="Late" Color="Red" /></StackPanel.Resources>""", "VYSARA034"),
+		("a {StaticResource} whose key is written only after it, on an element that an application's attached property is set on, whose setter may give it one", """<Grid vysara:Glow.Radius="1" Background="{StaticResource Late}"><Grid.Resources><SolidColorBrush x:Key="Late" Color="Red" /></Grid.Resources></Grid>""", "VYSARA034"),
 		("a style BasedOn one written after it in the dictionary of an application's own control", """<local:Plate><local:Plate.Resources><Style x:Key="B" TargetType="TextBlock" BasedOn="{StaticResource A}" /><Style x:Key="A" TargetType="TextBlock" /></local:Plate.Resources></local:Plate>""", "VYSARA034"),
 	];
 
