@@ -227,6 +227,35 @@ public sealed class XamlMarkupGeneratorTests
 		Line(diagnostic).ShouldBe(BodyLine + 3);
 	}
 
+	private const string InControlTemplate = "<ContentControl><ContentControl.Template><ControlTemplate>{0}</ControlTemplate></ContentControl.Template></ContentControl>";
+	private const string InDataTemplate = "<ContentPresenter><ContentPresenter.ContentTemplate><DataTemplate>{0}</DataTemplate></ContentPresenter.ContentTemplate></ContentPresenter>";
+	private const string InStyle = "<StackPanel.Resources><Style TargetType=\"TextBlock\">{0}</Style></StackPanel.Resources>";
+
+	/// <summary>An object a property's type can't hold is reported at the line of the element that gives it: an ordinary
+	/// property's, an attached one's, wherever it is written, and a style's <c>&lt;Setter.Value&gt;</c>.</summary>
+	[Test]
+	[Arguments("{0}", "<Border>\n<Border.Background><Border /></Border.Background>\n</Border>", "Border.Background (takes one Brush)")]
+	[Arguments("{0}", "<TextBlock>\n<vysara:TextEffects.OutlineBrush><Border /></vysara:TextEffects.OutlineBrush>\n</TextBlock>", "TextEffects.OutlineBrush (takes one Brush)")]
+	[Arguments("{0}", "<TextBlock>\n<vysara:TextEffects.OutlineThickness><Border /></vysara:TextEffects.OutlineThickness>\n</TextBlock>", "TextEffects.OutlineThickness (takes one Single)")]
+	[Arguments(InControlTemplate, "<TextBlock>\n<vysara:TextEffects.OutlineBrush><Border /></vysara:TextEffects.OutlineBrush>\n</TextBlock>", "TextEffects.OutlineBrush (takes one Brush)")]
+	[Arguments(InDataTemplate, "<TextBlock>\n<vysara:TextEffects.OutlineBrush><Border /></vysara:TextEffects.OutlineBrush>\n</TextBlock>", "TextEffects.OutlineBrush (takes one Brush)")]
+	[Arguments(InStyle, "<Setter Property=\"vysara:TextEffects.OutlineBrush\">\n<Setter.Value><Border /></Setter.Value>\n</Setter>", "Setter.Value (takes one value of vysara:TextEffects.OutlineBrush's type, BinaryVibrance.Vysara.Media.Brush?)")]
+	[Arguments(InStyle, "<Setter Property=\"Foreground\">\n<Setter.Value><Border /></Setter.Value>\n</Setter>", "Setter.Value (takes one value of Foreground's type, BinaryVibrance.Vysara.Media.Brush?)")]
+	public void An_object_the_property_cannot_hold_is_VYSARA020_at_its_line(string around, string body, string property)
+	{
+		var diagnostic = Fails(around.Replace("{0}", body));
+		diagnostic.Id.ShouldBe("VYSARA020");
+		diagnostic.GetMessage().ShouldContain($"'{property}'");
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
+
+	/// <summary>An element that names no type is reported as that, not as the wrong type for the property.</summary>
+	[Test]
+	[Arguments("<TextBlock><vysara:TextEffects.OutlineBrush><Nope /></vysara:TextEffects.OutlineBrush></TextBlock>")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"TextBlock\"><Setter Property=\"vysara:TextEffects.OutlineBrush\"><Setter.Value><Nope /></Setter.Value></Setter></Style></StackPanel.Resources>")]
+	public void An_object_of_no_known_type_for_an_attached_property_is_VYSARA003(string body) =>
+		Fails(body).Id.ShouldBe("VYSARA003");
+
 	[Test]
 	public void The_text_effects_set_on_a_text_block()
 	{
@@ -307,35 +336,6 @@ public sealed class XamlMarkupGeneratorTests
 		diagnostic.Id.ShouldBe(id);
 		Line(diagnostic).ShouldBe(BodyLine);
 	}
-
-	private const string InControlTemplate = "<ContentControl><ContentControl.Template><ControlTemplate>{0}</ControlTemplate></ContentControl.Template></ContentControl>";
-	private const string InDataTemplate = "<ContentPresenter><ContentPresenter.ContentTemplate><DataTemplate>{0}</DataTemplate></ContentPresenter.ContentTemplate></ContentPresenter>";
-	private const string InStyle = "<StackPanel.Resources><Style TargetType=\"TextBlock\">{0}</Style></StackPanel.Resources>";
-
-	/// <summary>An object a property's type can't hold is reported at the line of the element that gives it: an ordinary
-	/// property's, an attached one's, wherever it is written, and a style's <c>&lt;Setter.Value&gt;</c>.</summary>
-	[Test]
-	[Arguments("{0}", "<Border>\n<Border.Background><Border /></Border.Background>\n</Border>", "Border.Background (takes one Brush)")]
-	[Arguments("{0}", "<TextBlock>\n<vysara:TextEffects.OutlineBrush><Border /></vysara:TextEffects.OutlineBrush>\n</TextBlock>", "TextEffects.OutlineBrush (takes one Brush)")]
-	[Arguments("{0}", "<TextBlock>\n<vysara:TextEffects.OutlineThickness><Border /></vysara:TextEffects.OutlineThickness>\n</TextBlock>", "TextEffects.OutlineThickness (takes one Single)")]
-	[Arguments(InControlTemplate, "<TextBlock>\n<vysara:TextEffects.OutlineBrush><Border /></vysara:TextEffects.OutlineBrush>\n</TextBlock>", "TextEffects.OutlineBrush (takes one Brush)")]
-	[Arguments(InDataTemplate, "<TextBlock>\n<vysara:TextEffects.OutlineBrush><Border /></vysara:TextEffects.OutlineBrush>\n</TextBlock>", "TextEffects.OutlineBrush (takes one Brush)")]
-	[Arguments(InStyle, "<Setter Property=\"vysara:TextEffects.OutlineBrush\">\n<Setter.Value><Border /></Setter.Value>\n</Setter>", "Setter.Value (takes one value of vysara:TextEffects.OutlineBrush's type, BinaryVibrance.Vysara.Media.Brush?)")]
-	[Arguments(InStyle, "<Setter Property=\"Foreground\">\n<Setter.Value><Border /></Setter.Value>\n</Setter>", "Setter.Value (takes one value of Foreground's type, BinaryVibrance.Vysara.Media.Brush?)")]
-	public void An_object_the_property_cannot_hold_is_VYSARA020_at_its_line(string around, string body, string property)
-	{
-		var diagnostic = Fails(around.Replace("{0}", body));
-		diagnostic.Id.ShouldBe("VYSARA020");
-		diagnostic.GetMessage().ShouldContain($"'{property}'");
-		Line(diagnostic).ShouldBe(BodyLine + 1);
-	}
-
-	/// <summary>An element that names no type is reported as that, not as the wrong type for the property.</summary>
-	[Test]
-	[Arguments("<TextBlock><vysara:TextEffects.OutlineBrush><Nope /></vysara:TextEffects.OutlineBrush></TextBlock>")]
-	[Arguments("<StackPanel.Resources><Style TargetType=\"TextBlock\"><Setter Property=\"vysara:TextEffects.OutlineBrush\"><Setter.Value><Nope /></Setter.Value></Setter></Style></StackPanel.Resources>")]
-	public void An_object_of_no_known_type_for_an_attached_property_is_VYSARA003(string body) =>
-		Fails(body).Id.ShouldBe("VYSARA003");
 
 	// --- Value converters ---
 
