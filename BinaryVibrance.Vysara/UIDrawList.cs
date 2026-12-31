@@ -242,7 +242,7 @@ internal sealed class UIDrawList
 	/// ascenders sit at the top, and each later line's baseline a line height below the last, each line starting where the
 	/// run's <see cref="GlyphRunContent.TextAlignment"/> places it across the run's width. Each shaped glyph emits a quad at
 	/// its EM pen position along its line (scaled by the run's font size, in
-	/// its local units) with its atlas UV and the shared per-run <c>(screenPxRange, bias, softness, 0)</c> in
+	/// its local units) with its atlas UV and <c>(screenPxRange, bias, softness, 0)</c> in
 	/// <see cref="OverlayVertex.Custom"/>; all glyphs share <c>(Glyph, atlas, clip)</c> so they batch into one draw. The
 	/// atlas page is an ordinary texture source: the glyphs sample it through its slot in this list.
 	/// <para>
@@ -257,10 +257,10 @@ internal sealed class UIDrawList
 	/// 0. <see cref="GlyphLayer.Outline"/> draws them grown by the run's <see cref="GlyphRunContent.OutlineThickness"/>, the
 	/// bias; <see cref="GlyphLayer.Shadow"/> moved by its <see cref="GlyphRunContent.ShadowOffset"/> with an edge
 	/// <see cref="GlyphRunContent.ShadowSoftness"/> wide. Both are in units of the atlas's distance range, and clamped to
-	/// what its field holds: a softness of at most the whole range, and a bias that leaves half a pixel of field outside
-	/// the outline's edge, so the ramp never reaches the end of the field, where each quad's far corners would read as
-	/// half covered. A caller draws a run's shadow, then its outline, then its fill, so no glyph's effect lands on a
-	/// neighbouring glyph.
+	/// what its field holds (<see cref="GlyphField"/>): a softness of at most the whole range, and a bias that leaves half a
+	/// pixel of field outside the outline's edge, so the ramp never reaches the end of the field, where each quad's far corners
+	/// would read as half covered. A caller draws a run's shadow, then its outline, then its fill, so no glyph's effect lands
+	/// on a neighbouring glyph.
 	/// </para>
 	/// <para>
 	/// The glyphs are painted by <paramref name="brush"/>, faded by <paramref name="alpha"/>, and in the fill by the run's
@@ -268,6 +268,11 @@ internal sealed class UIDrawList
 	/// vertex. With a gradient each glyph quad is cut where the gradient's colour stops being linear
 	/// (<see cref="GradientSplitter"/>), its pieces keeping their atlas uv, so text takes a gradient exactly, as rectangles
 	/// do. A shadow's gradient moves with the shadow.
+	/// </para>
+	/// <para>
+	/// The run's <see cref="GlyphRunContent.Transformer"/> is asked about each glyph, and it is drawn once for each
+	/// <see cref="GlyphAppearance"/> that it gives, each with its own place, scale, paint and softness, and so its own
+	/// <c>screenPxRange</c>.
 	/// </para>
 	/// </summary>
 	public void AddGlyphRun(GlyphRunContent run, CompositionBrush? brush, in Matrix3x2 matrix, float alpha, in Rect clip, GlyphLayer layer)
@@ -277,38 +282,26 @@ internal sealed class UIDrawList
 			return;
 		var font = run.Font;
 		var fontSize = run.FontSize;
+		var transformer = run.Transformer;
 		var offset = layer == GlyphLayer.Shadow ? run.ShadowOffset * fontSize : Vector2.Zero;
 		var paint = GlyphPaint.Of(brush, run.Size, offset, alpha);
 		var isHighlighted = layer == GlyphLayer.Fill && run.Highlights.Count > 0;
-		if (!paint.Draws && !isHighlighted)
+		// A transformer can give a glyph a colour where the run has none
+		if (!paint.Draws && !isHighlighted && (transformer is null || layer != GlyphLayer.Fill))
 			return;
-		var screenPxRange = font.ScreenPxRange(fontSize * TransformStretch.Of(matrix).Smallest);
-		float bias = 0f, softness = 0f;
-		switch (layer)
-		{
-			case GlyphLayer.Outline:
-				var wanted = run.OutlineThickness / font.DistanceRangeEm;
-				bias = MathF.Min(wanted, 0.5f - 0.5f / screenPxRange);
-				run.OutlineDrawnClamped = bias < wanted;
-				if (!(bias > 0f))
-					return; // no outline, or text so small the field cannot hold one past the ramp
-				break;
-			case GlyphLayer.Shadow:
-				softness = MathF.Min(MathF.Max(run.ShadowSoftness / font.DistanceRangeEm, 0f), 1f);
-				break;
-		}
+		var field = GlyphField.Of(run, layer, TransformStretch.Of(matrix).Smallest);
+		if (layer == GlyphLayer.Outline)
+			run.OutlineDrawnClamped = field.IsOutlineClamped;
+		if (!field.Draws && transformer is null)
+			return;
 		var slot = SlotFor(font.Image);
-		EnsureRun(UIPrimKind.Glyph, slot, clip);
 
-		var @params = new Vector4(screenPxRange, bias, softness, 0f);
 		var firstBaselineY = -font.Ascender * fontSize + offset.Y; // ascender is negative (y-down), so the top sits near y=0
 		var lineHeight = font.LineHeight * fontSize;
 
 		var shaped = run.Shape();
 		var glyphs = shaped.Glyphs;
 		var lines = shaped.Lines;
-		Span<Vector2> corners = stackalloc Vector2[4];
-		Span<Vector2> uvs = stackalloc Vector2[4];
 		var painted = default(GlyphHighlight); // the characters that paint is for, where some have their own
 		for (var l = 0; l < lines.Count; l++)
 		{
@@ -324,33 +317,56 @@ internal sealed class UIDrawList
 					painted = run.PaintAt(sg.Cluster);
 					paint = GlyphPaint.Of(painted.Brush, run.Size, offset, alpha);
 				}
-				if (!paint.Draws)
+				if (!paint.Draws && transformer is null)
 					continue;
 				var g = sg.Glyph; // the shaper omits zero-geometry glyphs, so every entry draws a quad
 				var penX = (sg.PenXEm + sg.XOffsetEm) * fontSize + lineX;
-				var x0 = penX + g.PlaneLeft * fontSize;
-				var x1 = penX + g.PlaneRight * fontSize;
-				var y0 = baselineY + (sg.YOffsetEm + g.PlaneTop) * fontSize;
-				var y1 = baselineY + (sg.YOffsetEm + g.PlaneBottom) * fontSize;
-
-				if (paint.Gradient is { } gradient)
+				var left = penX + g.PlaneLeft * fontSize;
+				var top = baselineY + (sg.YOffsetEm + g.PlaneTop) * fontSize;
+				var box = new Rect(left, top, (g.PlaneRight - g.PlaneLeft) * fontSize, (g.PlaneBottom - g.PlaneTop) * fontSize);
+				if (transformer is null)
 				{
-					corners[0] = new Vector2(x0, y0); uvs[0] = new Vector2(g.U0, g.V0);
-					corners[1] = new Vector2(x1, y0); uvs[1] = new Vector2(g.U1, g.V0);
-					corners[2] = new Vector2(x1, y1); uvs[2] = new Vector2(g.U1, g.V1);
-					corners[3] = new Vector2(x0, y1); uvs[3] = new Vector2(g.U0, g.V1);
-					GradientSplitter.AddPolygon(this, corners, uvs, gradient, paint.Line, paint.Opacity, matrix, UIPrimKind.Glyph, @params, clip, slot);
+					AddGlyph(g, box, paint, matrix, field.Params, clip, slot);
 					continue;
 				}
 
-				var first = ReserveVertices(4);
-				AddVertex(new Vector2(x0, y0), new Vector2(g.U0, g.V0), matrix, paint.Color, @params);
-				AddVertex(new Vector2(x1, y0), new Vector2(g.U1, g.V0), matrix, paint.Color, @params);
-				AddVertex(new Vector2(x1, y1), new Vector2(g.U1, g.V1), matrix, paint.Color, @params);
-				AddVertex(new Vector2(x0, y1), new Vector2(g.U0, g.V1), matrix, paint.Color, @params);
-				AddQuadIndices(first);
+				// Worked out without the layer's offset, not by taking it off again: that rounds, and each layer of a glyph
+				// has to be told the same origin
+				var origin = new Vector2(
+					(sg.PenXEm + sg.XOffsetEm + (g.PlaneLeft + g.PlaneRight) / 2f) * fontSize + run.LineStart(shapedLine),
+					-font.Ascender * fontSize + l * lineHeight);
+				var pivot = origin + offset;
+				_appearances.Clear();
+				transformer.Transform(new GlyphPlacement(sg.Cluster, l, origin, fontSize), _appearances);
+				for (var a = 0; a < _appearances.Count; a++)
+				{
+					var appearance = _appearances[a];
+					var own = layer == GlyphLayer.Fill && appearance.Color is { } color ? GlyphPaint.Of(color, alpha) : paint;
+					var placed = appearance.ToMatrix(pivot, fontSize) * matrix;
+					if (!own.Draws || !(appearance.Opacity > 0f) || !float.IsFinite(placed.M31 + placed.M32))
+						continue;
+					var drawn = GlyphField.Of(run, layer, TransformStretch.Of(placed).Smallest, appearance.Softness);
+					if (drawn.Draws)
+						AddGlyph(g, box, own.Faded(appearance.Opacity), placed, drawn.Params, clip, slot);
+				}
 			}
 		}
+	}
+
+	// What a transformer says of one glyph, kept between glyphs so that asking allocates nothing once warm.
+	private readonly List<GlyphAppearance> _appearances = [];
+
+	// One glyph's quad: its box in the run's units, sampling where the glyph lies in the atlas.
+	private void AddGlyph(in Glyph glyph, in Rect box, in GlyphPaint paint, in Matrix3x2 matrix, Vector4 @params, in Rect clip, int slot)
+	{
+		if (paint.Gradient is { } gradient)
+		{
+			ReadOnlySpan<Vector2> corners = [new(box.X, box.Y), new(box.Right, box.Y), new(box.Right, box.Bottom), new(box.X, box.Bottom)];
+			ReadOnlySpan<Vector2> uvs = [new(glyph.U0, glyph.V0), new(glyph.U1, glyph.V0), new(glyph.U1, glyph.V1), new(glyph.U0, glyph.V1)];
+			GradientSplitter.AddPolygon(this, corners, uvs, gradient, paint.Line, paint.Opacity, matrix, UIPrimKind.Glyph, @params, clip, slot);
+			return;
+		}
+		AddQuad(box, new Vector2(glyph.U0, glyph.V0), new Vector2(glyph.U1, glyph.V1), matrix, paint.Color, UIPrimKind.Glyph, @params, clip, slot);
 	}
 
 	/// <summary>

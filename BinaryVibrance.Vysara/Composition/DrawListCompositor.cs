@@ -207,11 +207,12 @@ public sealed class DrawListCompositor : IUICompositor, IDrawListSource
 	}
 
 	// A glyph run: every glyph's shadow, then every glyph's outline, then the glyphs, so no glyph's effect lands on a
-	// neighbouring glyph. Faded with an effect, the glyphs lie over their effects and would show them through, so the run
-	// is drawn into one layer that the fade applies to once, as a shape with both a fill and a stroke is.
+	// neighbouring glyph. Faded with an effect, the glyphs lie over their effects and would show them through, and a
+	// transformer can draw a glyph over itself, so the run is drawn into one layer that the fade applies to once, as a shape
+	// with both a fill and a stroke is.
 	private static void EmitGlyphRun(UIDrawList list, GlyphRunContent run, in Matrix3x2 matrix, float alpha, in Rect clip)
 	{
-		var grouped = alpha is < 1f and > 0f && run.HasEffects && !clip.IsEmpty;
+		var grouped = alpha is < 1f and > 0f && run.CanOverlap && !clip.IsEmpty;
 		if (grouped)
 		{
 			list.BeginLayer(clip, alpha, Vector4.Zero);
