@@ -78,14 +78,14 @@ partial class XamlSourceGenerator
 		}
 
 		// The target first: an object animation's values convert for the type of the property it sets.
-		INamedTypeSymbol? targetType = null;
+		(INamedTypeSymbol Type, string Expr)? target = null;
 		var targetResolved = targetName is null;
 		if (targetName is not null)
 		{
 			var tn = targetName.Value.Trim();
 			if (scope.NamedElements.TryGetValue(tn, out var named))
 			{
-				targetType = named.Type;
+				target = named;
 				targetResolved = true;
 				scope.Emit($"{animVar}.Target = {named.Expr};");
 			}
@@ -94,7 +94,7 @@ partial class XamlSourceGenerator
 		}
 		ITypeSymbol? valueType = null;
 		IFieldSymbol? propertyField = null;
-		if (targetProp is not null && targetResolved && TryResolveTargetPath(gen, targetProp, targetType, kind, name, out var path, out valueType, out propertyField))
+		if (targetProp is not null && targetResolved && TryResolveTargetPath(gen, targetProp, target, kind, name, out var path, out valueType, out propertyField))
 			scope.Emit($"{animVar}.TargetProperty = {path};");
 		else if (targetProp is null && kind == AnimationKind.ObjectKeyFrames)
 			gen.Report(BadPropertyElement, animEl, $"{name} (needs a Storyboard.TargetProperty, whose type its values convert for)");
@@ -215,7 +215,7 @@ partial class XamlSourceGenerator
 			gen.Report(BadPropertyPath, targetAttr, target, $"'{elementName}' names no x:Name'd element in this view");
 			return (null, null);
 		}
-		if (!TryResolveTargetPath(gen, targetAttr, named.Type, AnimationKind.ObjectKeyFrames, "Setter", out var path, out var valueType, out var propertyField,
+		if (!TryResolveTargetPath(gen, targetAttr, named, AnimationKind.ObjectKeyFrames, "Setter", out var path, out var valueType, out var propertyField,
 			setterPath: target.Substring(dot + 1)))
 			return (null, null);
 		if (ObjectKeyFrameValue(gen, scope, ownerVar, valueAttr, valueEl, valueType!, target, propertyField) is not { } value)
@@ -338,14 +338,8 @@ partial class XamlSourceGenerator
 		var text = TextContent(valueEl!);
 		if (children.Count == 0 && text is not null)
 			return ConvertOrReport(gen, valueEl!, valueType, text, propertyName, propertyField);
-		if (children.Count == 1 && text is null)
-		{
-			var child = children[0];
-			var ns = child.Name.Namespace == XNamespace.None ? Ui : child.Name.Namespace;
-			// An element that names no type reports itself as it is emitted.
-			if (ResolveType(gen.Compilation, ns, child.Name.LocalName) is null || ChildFits(gen, child, valueType))
-				return EmitElement(gen, scope, child);
-		}
+		if (children.Count == 1 && text is null && FitsOrNamesNoType(gen, children[0], valueType))
+			return EmitElement(gen, scope, children[0]);
 		gen.Report(BadPropertyElement, valueEl!, $"{valueEl!.Name.LocalName} (takes one value of {propertyName}'s type, {valueType.ToDisplayString()})");
 		return null;
 	}
@@ -385,11 +379,11 @@ partial class XamlSourceGenerator
 		scope.Emit($"{member} = new {Fq(type)} {{ {string.Join(", ", assignments)} }};");
 	}
 
-	// Resolve a Storyboard.TargetProperty path against the target's type into a PropertyPath expression, checking each
+	// Resolve a Storyboard.TargetProperty path from its target element, `target`, into a PropertyPath expression, checking each
 	// step and that this kind of animation can drive the final property, whose value type is `propertyType`. Reports and
 	// returns false otherwise. For a visual state's Setter, `setterPath` is the path after the element's name in its Target,
 	// `attr`, which is reported on.
-	private static bool TryResolveTargetPath(Gen gen, XAttribute attr, INamedTypeSymbol? targetType, AnimationKind kind,
+	private static bool TryResolveTargetPath(Gen gen, XAttribute attr, (INamedTypeSymbol Type, string Expr)? target, AnimationKind kind,
 		string animationName, out string expr, out ITypeSymbol? propertyType, out IFieldSymbol? propertyField, string? setterPath = null)
 	{
 		expr = "";
@@ -411,7 +405,7 @@ partial class XamlSourceGenerator
 
 		var dependencyObject = gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.DependencyObject");
 		var fields = new List<string>();
-		var current = targetType;
+		var current = target?.Type;
 		for (var i = 0; i < steps.Count; i++)
 		{
 			var step = steps[i];
@@ -446,9 +440,12 @@ partial class XamlSourceGenerator
 				gen.Report(BadPropertyPath, attr, raw, $"'{declaring.Name}.{step.Property}' does not apply to a {current.Name}");
 				return false;
 			}
-			// An attached property applies to what its setter takes, which may name a more derived type, as above.
+			// An attached property applies to what its setter takes. That may be a more derived type than a property is declared
+			// to hold, as above, but the element the path starts from is of the type it is written as, or, for the view itself,
+			// of the view's class.
 			if (current is not null && AttachedSetter(declaring, step.Property) is { } setter
-				&& setter.Parameters[0].Type is INamedTypeSymbol holder && !AttachesTo(setter, current) && !InheritsFrom(holder, current))
+				&& setter.Parameters[0].Type is INamedTypeSymbol holder && !AttachesTo(setter, current)
+				&& !(i > 0 ? InheritsFrom(holder, current) : target?.Expr == "this" && gen.PageType is { } view && AttachesTo(setter, view)))
 			{
 				gen.Report(BadPropertyPath, attr, raw, $"'{declaring.Name}.{step.Property}' is set on a {holder.Name}, not a {current.Name}");
 				return false;
