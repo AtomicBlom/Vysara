@@ -41,6 +41,7 @@ public sealed class MarkupFormsTests
 		view.Card.Style.ShouldNotBeNull();
 		TestGlow.GetRadius(view.Card).ShouldBe(4f);   // an attached-property Setter in the extension namespace
 		Canvas.GetLeft(view.Card).ShouldBe(12f);      // an attached-property Setter with a <Setter.Value>
+		Canvas.GetTop(view.Card).ShouldBe(3f);       // an {x:Static} int, for a property that holds a float
 	}
 
 	[Test]

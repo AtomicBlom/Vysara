@@ -15,6 +15,7 @@ internal partial class MarkupFormsView
 internal static class SampleStrings
 {
 	public const string CardTitle = "Card";
+	public const int Inset = 3;
 	public static readonly SolidColorBrush Accent = new(HdrColor.FromRgb(10, 20, 30));
 }
 

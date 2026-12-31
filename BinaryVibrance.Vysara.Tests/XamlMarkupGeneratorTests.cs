@@ -61,6 +61,7 @@ public sealed class XamlMarkupGeneratorTests
 				public static readonly BinaryVibrance.Vysara.Media.Brush Accent = new BinaryVibrance.Vysara.Media.SolidColorBrush(BinaryVibrance.Vysara.HdrColor.FromRgb(1, 2, 3));
 				public static readonly BinaryVibrance.Vysara.HdrColor Ink = BinaryVibrance.Vysara.HdrColor.FromRgb(1, 2, 3);
 				public static float Gap => 6f;
+				public const int Count = 3;
 			}
 			// Ordinary properties with a helper named as an attached property's setter is, one of which only Tile can call, and
 			// attached properties with such a helper written first (Tip) and with no other setter (Kept).
@@ -457,6 +458,8 @@ public sealed class XamlMarkupGeneratorTests
 	[Arguments("<Border HorizontalAlignment=\"{x:Static HorizontalAlignment.Right}\" />", ".HorizontalAlignment = global::BinaryVibrance.Vysara.HorizontalAlignment.Right;")]
 	[Arguments("<Border Background=\"{x:Static Demo.Palette.Accent}\" />", ".Background = global::Demo.Palette.Accent;")]
 	[Arguments("<Canvas><Border x:Name=\"S\" Canvas.Left=\"{x:Static local:Palette.Gap}\" /></Canvas>", "global::BinaryVibrance.Vysara.Controls.Canvas.SetLeft(S, global::Demo.Palette.Gap);")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\"><Setter Property=\"Canvas.Left\" Value=\"{x:Static local:Palette.Count}\" /></Style></StackPanel.Resources>", "Value = (float)global::Demo.Palette.Count }")] // boxed, so C# converts nothing
+	[Arguments("<Border x:Name=\"S\"><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\"><VisualState.Setters><Setter Target=\"S.(Canvas.Left)\" Value=\"{x:Static local:Palette.Count}\" /></VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></Border>", ".Value = (float)global::Demo.Palette.Count;")]
 	public void Value_markup_resolves_at_compile_time(string body, string expected) =>
 		Generates(body).ShouldContain(expected);
 
