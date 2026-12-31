@@ -244,6 +244,8 @@ public sealed class XamlMarkupGeneratorTests
 	[Arguments("local:Card", "Control.Padding", null)]
 	[Arguments("local:V", "TextBlock.FontSize", "VYSARA018")]
 	[Arguments("local:Card", "TextBlock.FontSize", "VYSARA018")] // sealed, so no view is one
+	[Arguments("local:V", "Width", null)]
+	[Arguments("local:V", "RadiusX", "VYSARA018")]
 	public void A_style_for_a_view_whose_code_behind_names_no_base_sets_what_the_view_may_take(string type, string property, string? id)
 	{
 		const string codeBehind = "namespace Demo { public partial class V { } public partial class Card { } }";
@@ -385,6 +387,7 @@ public sealed class XamlMarkupGeneratorTests
 	[Arguments("<ContentPresenter>\n<ContentControl.ContentTemplate><DataTemplate><TextBlock /></DataTemplate></ContentControl.ContentTemplate>\n</ContentPresenter>", "'BinaryVibrance.Vysara.Controls.ContentControl' has no settable property 'ContentTemplate'")]
 	[Arguments("<Border>\n<UIElement.Background>Red</UIElement.Background>\n</Border>", "'BinaryVibrance.Vysara.UIElement' has no settable property 'Background'")]
 	[Arguments("<Button>\n<UIElement.Template><ControlTemplate><Border /></ControlTemplate></UIElement.Template>\n</Button>", "'BinaryVibrance.Vysara.UIElement' has no settable property 'Template'")]
+	[Arguments("<Border>\n<vysara:GridSplitter.MinimumTrackSize>1</vysara:GridSplitter.MinimumTrackSize>\n</Border>", "'BinaryVibrance.Vysara.Controls.Border' has no settable property 'GridSplitter.MinimumTrackSize'")]
 	public void A_property_element_its_object_does_not_have_is_VYSARA004_at_its_line(string body, string message)
 	{
 		var diagnostic = Fails(body);

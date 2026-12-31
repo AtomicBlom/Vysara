@@ -34,7 +34,9 @@ partial class XamlSourceGenerator
 			case "VisualStateGroups" when owner == "VisualStateManager" && isElement:
 				EmitVisualStateGroups(gen, scope, ownerVar, propEl);
 				return;
-			case "Resources" when isElement && (member is not null || unseen && (isOwner || named is { IsSealed: false } && FindAnyProperty(named, prop) is not null)):
+			case "Resources" when member is not null
+				? member.SetMethod is not null && SymbolEqualityComparer.Default.Equals(member.Type, gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.ResourceDictionary"))
+				: unseen && (isOwner || named is { IsSealed: false } && FindAnyProperty(named, prop) is not null):
 				EmitResources(gen, scope, ownerVar, propEl);
 				return;
 			case "Template" when member is { SetMethod: not null }:
@@ -69,12 +71,12 @@ partial class XamlSourceGenerator
 			return;
 		}
 
-		if (!isOwner && ns == ExtensionNs)
+		if (named is not null && FindAnyProperty(named, prop) is not null)
+			gen.Report(UnknownProperty, propEl, ownerType.ToDisplayString(), localName); // Owner has it, but this object is no Owner
+		else if (!isOwner && ns == ExtensionNs)
 			gen.Report(UnknownExtensionMember, propEl, localName);
 		else if (named is null)
 			gen.Report(UnknownElement, propEl, owner);
-		else if (FindAnyProperty(named, prop) is not null)
-			gen.Report(UnknownProperty, propEl, ownerType.ToDisplayString(), localName); // Owner has it, but this object is no Owner
 		else
 			gen.Report(UnknownProperty, propEl, named.ToDisplayString(), prop);
 	}
@@ -734,7 +736,10 @@ partial class XamlSourceGenerator
 		if (dot < 0)
 		{
 			owner = targetType.ToDisplayString();
-			return FindDependencyProperty(targetType, propName) is { } field && FindProperty(targetType, propName) is { } clr
+			// This view's class has what its root's type has too, which its code-behind needn't name as its base (StyledMayHave).
+			var type = FindDependencyProperty(targetType, propName) is null && gen.RootType is { IsSealed: false } root
+				&& SymbolEqualityComparer.Default.Equals(targetType, gen.PageType) ? root : targetType;
+			return FindDependencyProperty(type, propName) is { } field && FindProperty(type, propName) is { } clr
 				? (field, clr.Type)
 				: null;
 		}

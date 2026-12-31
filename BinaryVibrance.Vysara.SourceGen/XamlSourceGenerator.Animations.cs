@@ -421,7 +421,10 @@ partial class XamlSourceGenerator
 				return false;
 			}
 
-			if (FindDependencyProperty(owner, step.Property) is not { } dp)
+			// The view itself is of the view's class, which its markup derives from the type the root is written as.
+			var view = i == 0 && target?.Expr == "this" ? gen.PageType : null;
+			var own = step.Owner is null && view is not null ? FindDependencyProperty(view, step.Property) : null;
+			if ((own ?? FindDependencyProperty(owner, step.Property)) is not { } dp)
 			{
 				gen.Report(BadPropertyPath, attr, raw, $"'{owner.Name}' has no dependency property '{step.Property}'");
 				return false;
@@ -435,8 +438,7 @@ partial class XamlSourceGenerator
 			}
 			// A step may name a more derived type than the property before it is declared to hold, as WinUI's
 			// (Border.Background).(SolidColorBrush.Color) does; the object found is checked when the animation begins. The
-			// element the path starts from is of the type it is written as, or, for the view itself, of the view's class.
-			var view = i == 0 && target?.Expr == "this" ? gen.PageType : null;
+			// element the path starts from is of the type it is written as.
 			if (current is not null && !IsAttachedProperty(gen, declaring, step.Property) && !InheritsFrom(current, declaring)
 				&& !(i > 0 ? InheritsFrom(declaring, current) : view is not null && InheritsFrom(view, declaring)))
 			{
@@ -459,7 +461,7 @@ partial class XamlSourceGenerator
 				if (kind == AnimationKind.Color && IsBrush(gen, valueType))
 				{
 					var before = string.Join(".", steps.Take(i).Select(static s => s.ToString()));
-					var last = step.Owner is null ? $"({(current ?? declaring).Name}.{step.Property})" : step.ToString();
+					var last = step.Owner is null && (own is null || InheritsFrom(owner, declaring)) ? $"({(current ?? declaring).Name}.{step.Property})" : step.ToString();
 					gen.Report(BrushOrTransformShorthand, attr, raw, $"names {declaring.Name}.{step.Property}, which holds a {valueType.Name} rather than a colour",
 						$"{(before.Length > 0 ? before + "." : "")}{last}.(SolidColorBrush.Color)");
 					return false;
