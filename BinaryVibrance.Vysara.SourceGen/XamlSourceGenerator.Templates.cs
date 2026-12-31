@@ -435,7 +435,7 @@ partial class XamlSourceGenerator
 		arguments.Add("__item");
 		var method = EmitTemplateFactory(gen, templateEl, isControlTemplate: false,
 			paramDecl: string.Join(", ", parameters), castLocal: castLocal, dataRootExpr: "__data", dataRootType: dataType,
-			pageExpr: page is null ? null : "__page", outerResources: resources is null ? null : "__resources");
+			pageExpr: page is null ? null : "__page", outerResources: resources is null ? null : "__resources", outer: scope);
 		if (method is null)
 			return;
 		var factory = arguments.Count == 1 ? method : $"__item => {method}({string.Join(", ", arguments)})";
@@ -461,15 +461,16 @@ partial class XamlSourceGenerator
 		var resources = EmitOuterResources(gen, scope);
 		var method = EmitTemplateFactory(gen, tmplEl, isControlTemplate: false,
 			paramDecl: resources is null ? "" : $"{ResourcesDelegate} __resources", castLocal: null, dataRootExpr: "", dataRootType: null,
-			returnType: "global::BinaryVibrance.Vysara.Controls.Panel", outerResources: resources is null ? null : "__resources");
+			returnType: "global::BinaryVibrance.Vysara.Controls.Panel", outerResources: resources is null ? null : "__resources", outer: scope);
 		if (method is not null)
 			scope.Emit($"{ownerVar}.ItemsPanel = new global::BinaryVibrance.Vysara.Controls.ItemsPanelTemplate {{ Factory = {(resources is null ? method : $"() => {method}({resources})")} }};");
 	}
 
 	// Emit a static factory method that news the template subtree and returns its root as `returnType`, then return its
 	// name. `pageExpr` reaches the page inside it, where it takes one, and `outerResources` the resources above it.
-	private static string? EmitTemplateFactory(Gen gen, XElement templateEl, bool isControlTemplate, string paramDecl, string? castLocal, string dataRootExpr, INamedTypeSymbol? dataRootType,
-		string returnType = "global::BinaryVibrance.Vysara.FrameworkElement", string? pageExpr = null, string? outerResources = null)
+	private static string? EmitTemplateFactory(
+		Gen gen, XElement templateEl, bool isControlTemplate, string paramDecl, string? castLocal, string dataRootExpr, INamedTypeSymbol? dataRootType,
+		string returnType = "global::BinaryVibrance.Vysara.FrameworkElement", string? pageExpr = null, string? outerResources = null, Scope? outer = null)
 	{
 		ReportTemplateMarkup(gen, templateEl, isControlTemplate);
 		var roots = TemplateRoots(templateEl);
@@ -492,8 +493,9 @@ partial class XamlSourceGenerator
 			DataRootType = dataRootType,
 			PageExpr = pageExpr,
 			// The templated control is parented when its template is applied, so resources above it are reachable.
-			ResourceOwners = isControlTemplate ? [dataRootExpr] : [],
+			ResourceOwners = isControlTemplate ? [new ResourceOwner(dataRootExpr, templateEl)] : [],
 			OuterResources = outerResources,
+			Outer = outer,
 		};
 		var rootVar = EmitElement(gen, scope, rootChild);
 		if (rootVar is null)
@@ -617,12 +619,13 @@ partial class XamlSourceGenerator
 		}
 
 		scope.Emit($"{ownerVar}.Resources ??= new global::BinaryVibrance.Vysara.ResourceDictionary();");
-		scope.ResourceOwners.Add(ownerVar);
+		var owner = new ResourceOwner(ownerVar, propEl.Parent!);
+		scope.ResourceOwners.Add(owner);
 		foreach (var resEl in items)
 		{
 			if (resEl.Name.LocalName != "ResourceDictionary.MergedDictionaries")
 			{
-				EmitResourceEntry(gen, scope, ownerVar, $"{ownerVar}.Resources", resEl);
+				AddEntry($"{ownerVar}.Resources", resEl);
 				continue;
 			}
 
@@ -641,10 +644,17 @@ partial class XamlSourceGenerator
 				scope.Emit($"var {mergedVar} = new global::BinaryVibrance.Vysara.ResourceDictionary();");
 				scope.Emit($"{ownerVar}.Resources.MergedDictionaries.Add({mergedVar});");
 				foreach (var entry in ObjectChildren(mergedEl))
-					EmitResourceEntry(gen, scope, ownerVar, mergedVar, entry);
+					AddEntry(mergedVar, entry);
 			}
 		}
 
+		// One that couldn't be built counts as added: it is reported itself, so what names it isn't reported too.
+		void AddEntry(string dictionaryExpr, XElement resEl)
+		{
+			EmitResourceEntry(gen, scope, ownerVar, dictionaryExpr, resEl);
+			if (resEl.Attribute(X + "Key") is { } key)
+				owner.Added.Add(key.Value);
+		}
 	}
 
 	// One keyed resource into the dictionary `dictionaryExpr`: a Style, a ControlTemplate shared by the controls that name
@@ -691,7 +701,7 @@ partial class XamlSourceGenerator
 		if (styleEl.Attribute("BasedOn") is { } basedOn)
 		{
 			if (IsMarkup(basedOn.Value, out var basedOnInner) && TryParseStaticResource(basedOnInner, out var baseKey))
-				basedOnInit = $" BasedOn = ({ResourceLookup(scope, ownerVar, baseKey)}) as global::BinaryVibrance.Vysara.Style,";
+				basedOnInit = $" BasedOn = ({ResourceLookup(gen, scope, basedOn, ownerVar, baseKey)}) as global::BinaryVibrance.Vysara.Style,";
 			else
 				gen.Report(UnsupportedMarkup, basedOn, $"BasedOn=\"{basedOn.Value.Trim()}\" (a base style is named with {{StaticResource Key}})");
 		}
