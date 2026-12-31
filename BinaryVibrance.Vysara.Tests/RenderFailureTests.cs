@@ -3,6 +3,7 @@ using System.Text;
 using BinaryVibrance.Vysara.Composition;
 using BinaryVibrance.Vysara.Controls;
 using BinaryVibrance.Vysara.Drawing;
+using BinaryVibrance.Vysara.Extensions;
 using BinaryVibrance.Vysara.Media;
 using BinaryVibrance.Vysara.Media.Imaging;
 
@@ -17,7 +18,7 @@ public sealed class RenderFailureTests
 {
 	private static readonly Vector2 Surface = new(200f, 200f);
 
-	// A brush no compositor knows how to paint: the one way left to make a composite throw.
+	// A brush no compositor knows how to paint: the one way left to make a composite throw without an application's own code.
 	private sealed class UnpaintableBrush : CompositionBrush
 	{
 		internal override void Describe(StringBuilder sb) => sb.Append("unpaintable");
@@ -240,6 +241,54 @@ public sealed class RenderFailureTests
 		// The same paint again draws what the last good list drew: damage measured against that list, not the half-built one
 		// (which would differ everywhere), is nothing.
 		host.DrawLists[0].Data.Damage.IsEmpty.ShouldBeTrue();
+	}
+
+	private sealed class FailingTransformer : TextTransformer
+	{
+		private int _at = -1;
+
+		/// <summary>Throw at the glyph of the character at <paramref name="index"/>, or at none of them where it is -1.</summary>
+		public void ThrowAt(int index)
+		{
+			_at = index;
+			Invalidate();
+		}
+
+		public override void Transform(in GlyphPlacement glyph, List<GlyphAppearance> appearances)
+		{
+			appearances.Add(new GlyphAppearance());
+			if (glyph.Index == _at)
+				throw new InvalidOperationException("A transformer of the application's own went wrong.");
+		}
+	}
+
+	/// <summary>A text transformer is the application's own code, run as the text is composited: one that throws part way
+	/// through a faded text, inside the text's layer, does no more than any other composite that throws, and what it had said
+	/// of the glyph it threw at isn't kept for the next.</summary>
+	[Test]
+	public void A_text_transformer_that_throws_keeps_the_last_good_list_and_is_asked_again_next_frame()
+	{
+		var transformer = new FailingTransformer();
+		var text = new TextBlock { Text = "abc", Opacity = 0.5f };
+		TextEffects.SetTransformer(text, transformer);
+		var host = new UIHost();
+		host.CreateRoot(UILayer.Default).Root.Content = text;
+		host.Tick(0.016, 0f, Surface);
+		host.Render();
+		var good = host.DrawLists[0].Data.Revision;
+		var drawn = host.DrawLists[0].Data.Vertices.ToArray();
+
+		transformer.ThrowAt(1);
+		host.Tick(0.016, 0f, Surface);
+		Should.Throw<InvalidOperationException>(host.Render);
+		host.DrawLists[0].Data.Revision.ShouldBe(good);
+		Should.Throw<InvalidOperationException>(host.Render);
+
+		transformer.ThrowAt(-1);
+		host.Tick(0.016, 0f, Surface);
+		host.Render();
+		host.DrawLists[0].Data.Revision.ShouldNotBe(good);
+		host.DrawLists[0].Data.Vertices.ToArray().ShouldBe(drawn);
 	}
 
 	// Make the border's composite throw; returns the paint to put back.

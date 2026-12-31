@@ -10,7 +10,8 @@ namespace BinaryVibrance.Vysara.Extensions;
 /// <see cref="Transform"/> is asked about each glyph as the text is drawn, and says how to draw it: moved, scaled, turned,
 /// faded, softened or in another colour, once, several times or not at all. The text is measured, wrapped and shaped as it
 /// would be without, stays one draw, and allocates nothing once warm. An outline and a shadow go with their glyph, and a
-/// <see cref="Documents.TextHighlighter"/> paints it as before.
+/// <see cref="Documents.TextHighlighter"/> paints it as before. As the text is being drawn, <see cref="Transform"/> must not
+/// change the text block.
 /// </para>
 /// <para>
 /// It has no clock. What it does goes by its own properties, which markup binds and a storyboard animates: a dependency
