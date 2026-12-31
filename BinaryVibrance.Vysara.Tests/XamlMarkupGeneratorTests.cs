@@ -55,6 +55,13 @@ public sealed class XamlMarkupGeneratorTests
 				public float Inside { get; internal set; }
 			}
 			public class Level : BinaryVibrance.Vysara.Controls.ContentControl { public float Depth { get; protected set; } }
+			public sealed class Shelf : BinaryVibrance.Vysara.Controls.ContentControl
+			{
+				public Box Things { get; } = new();
+				public Row Labels { get; } = new();
+			}
+			public class Row : System.Collections.Generic.List<BinaryVibrance.Vysara.Controls.TextBlock> { }
+			public sealed class Box : Row { public void Add(BinaryVibrance.Vysara.Controls.Border border) { } }
 			public static class Palette
 			{
 				public const string Title = "Title";
@@ -256,6 +263,43 @@ public sealed class XamlMarkupGeneratorTests
 	public void An_object_of_no_known_type_for_an_attached_property_is_VYSARA003(string body) =>
 		Fails(body).Id.ShouldBe("VYSARA003");
 
+	/// <summary>A style sets only what its TargetType has, whether the property is named alone or through the type that has
+	/// it.</summary>
+	[Test]
+	[Arguments("Border", "TextBlock.FontSize", "'BinaryVibrance.Vysara.Controls.Border'")]
+	[Arguments("Border", "FontSize", "'BinaryVibrance.Vysara.Controls.Border'")]
+	[Arguments("FrameworkElement", "Control.Background", "'BinaryVibrance.Vysara.FrameworkElement'")] // a Button is one, but not every one has it
+	public void A_property_set_by_a_style_whose_TargetType_does_not_have_it_is_VYSARA018_at_its_line(string target, string property, string on)
+	{
+		var diagnostic = Fails($"""
+			<StackPanel.Resources>
+			  <Style x:Key="S" TargetType="{target}">
+			    <Setter Value="1"
+			            Property="{property}" />
+			  </Style>
+			</StackPanel.Resources>
+			""");
+		diagnostic.Id.ShouldBe("VYSARA018");
+		diagnostic.GetMessage().ShouldBe($"Setter Property '{property}' does not resolve to a dependency property '{property}Property' on {on}");
+		Line(diagnostic).ShouldBe(BodyLine + 3);
+	}
+
+	/// <summary>A property element for a property its object doesn't have, one with a grammar of its own included, names the
+	/// object and not the type that has the property.</summary>
+	[Test]
+	[Arguments("<StackPanel>\n<Grid.ColumnDefinitions><ColumnDefinition /></Grid.ColumnDefinitions>\n</StackPanel>", "'BinaryVibrance.Vysara.Controls.StackPanel' has no settable property 'Grid.ColumnDefinitions'")]
+	[Arguments("<StackPanel>\n<Grid.RowDefinitions><RowDefinition /></Grid.RowDefinitions>\n</StackPanel>", "'BinaryVibrance.Vysara.Controls.StackPanel' has no settable property 'Grid.RowDefinitions'")]
+	[Arguments("<Border><Border.Background><SolidColorBrush>\n<SolidColorBrush.Resources><Style x:Key=\"S\" TargetType=\"Border\" /></SolidColorBrush.Resources>\n</SolidColorBrush></Border.Background></Border>", "'BinaryVibrance.Vysara.Media.SolidColorBrush' has no settable property 'Resources'")]
+	[Arguments("<Border><Border.Background><SolidColorBrush>\n<Border.Resources />\n</SolidColorBrush></Border.Background></Border>", "'BinaryVibrance.Vysara.Media.SolidColorBrush' has no settable property 'Border.Resources'")]
+	[Arguments("<Border>\n<Button.Background>Red</Button.Background>\n</Border>", "'BinaryVibrance.Vysara.Controls.Border' has no settable property 'Button.Background'")]
+	public void A_property_element_its_object_does_not_have_is_VYSARA004_at_its_line(string body, string message)
+	{
+		var diagnostic = Fails(body);
+		diagnostic.Id.ShouldBe("VYSARA004");
+		diagnostic.GetMessage().ShouldBe(message);
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
+
 	[Test]
 	public void The_text_effects_set_on_a_text_block()
 	{
@@ -336,6 +380,35 @@ public sealed class XamlMarkupGeneratorTests
 		diagnostic.Id.ShouldBe(id);
 		Line(diagnostic).ShouldBe(BodyLine);
 	}
+
+	/// <summary>An object a collection can't hold is reported at its own line, in the collection's property element as it is
+	/// where it is written as content.</summary>
+	[Test]
+	[Arguments("{0}", "<TextBlock><TextBlock.TextHighlighters><TextHighlighter><TextHighlighter.Ranges><TextRange Length=\"1\" />\n<SolidColorBrush />\n</TextHighlighter.Ranges></TextHighlighter></TextBlock.TextHighlighters></TextBlock>", "'TextHighlighter' cannot hold a SolidColorBrush: its Ranges takes a TextRange")]
+	[Arguments("{0}", "<StackPanel><StackPanel.Children><Border />\n<SolidColorBrush />\n</StackPanel.Children></StackPanel>", "'StackPanel' cannot hold a SolidColorBrush: its Children takes a UIElement")]
+	[Arguments("{0}", "<StackPanel><Border />\n<SolidColorBrush />\n</StackPanel>", "'StackPanel' cannot hold a SolidColorBrush: its Children takes a UIElement")]
+	[Arguments("{0}", "<Polygon><Polygon.Points>\n<Border />\n</Polygon.Points></Polygon>", "'Polygon' cannot hold a Border: its Points takes a Point")]
+	[Arguments("{0}", "<local:Shelf><local:Shelf.Labels>\n<Border />\n</local:Shelf.Labels></local:Shelf>", "'Shelf' cannot hold a Border: its Labels takes a TextBlock")]
+	[Arguments("{0}", "<local:Shelf><local:Shelf.Things>\n<Slider />\n</local:Shelf.Things></local:Shelf>", "'Shelf' cannot hold a Slider: its Things takes a Border or TextBlock")]
+	[Arguments(InControlTemplate, "<StackPanel><StackPanel.Children>\n<SolidColorBrush />\n</StackPanel.Children></StackPanel>", "'StackPanel' cannot hold a SolidColorBrush: its Children takes a UIElement")]
+	[Arguments(InDataTemplate, "<StackPanel><StackPanel.Children>\n<SolidColorBrush />\n</StackPanel.Children></StackPanel>", "'StackPanel' cannot hold a SolidColorBrush: its Children takes a UIElement")]
+	public void An_object_a_collection_cannot_hold_is_VYSARA026_at_its_line(string around, string body, string message)
+	{
+		var diagnostic = Fails(around.Replace("{0}", body));
+		diagnostic.Id.ShouldBe("VYSARA026");
+		diagnostic.GetMessage().ShouldBe(message);
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
+
+	/// <summary>A collection holds what any of its Adds takes, one it inherits included.</summary>
+	[Test]
+	public void A_collection_with_several_Adds_holds_what_each_takes() =>
+		Generates("""
+			<local:Shelf>
+			  <local:Shelf.Things><Border /><TextBlock /></local:Shelf.Things>
+			  <local:Shelf.Labels><TextBlock /></local:Shelf.Labels>
+			</local:Shelf>
+			""");
 
 	// --- Value converters ---
 

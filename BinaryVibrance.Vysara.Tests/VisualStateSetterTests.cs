@@ -307,8 +307,9 @@ public sealed class VisualStateSetterTests
 		diagnostic.GetMessage().ShouldBe("Property path 'Nobody.Opacity' does not resolve: 'Nobody' names no x:Name'd element in this view");
 	}
 
-	// Attached properties that take the view's own class, a control derived from ContentControl, and one kind of brush.
-	private const string AttachedCodeBehind = """
+	// Properties, ordinary and attached, of the view's own class and of a control derived from ContentControl, and an attached
+	// one that takes one kind of brush.
+	private const string OwnersCodeBehind = """
 		namespace Demo
 		{
 			using BinaryVibrance.Vysara;
@@ -318,11 +319,13 @@ public sealed class VisualStateSetterTests
 			{
 				public static readonly DependencyProperty<V, float> DepthProperty = DependencyProperty.RegisterAttached<V, float>("Depth", new PropertyMetadata<V, float>());
 				public static void SetDepth(V view, float value) => view.SetValue(DepthProperty, value);
+				public static readonly DependencyProperty<V, float> ReachProperty = DependencyProperty.Register<V, float>("Reach", new PropertyMetadata<V, float>());
 			}
 			public sealed class Badge : ContentControl
 			{
 				public static readonly DependencyProperty<Badge, float> LevelProperty = DependencyProperty.RegisterAttached<Badge, float>("Level", new PropertyMetadata<Badge, float>());
 				public static void SetLevel(Badge badge, float value) => badge.SetValue(LevelProperty, value);
+				public static readonly DependencyProperty<Badge, float> CountProperty = DependencyProperty.Register<Badge, float>("Count", new PropertyMetadata<Badge, float>());
 			}
 			public sealed class Tint : DependencyObject
 			{
@@ -331,6 +334,10 @@ public sealed class VisualStateSetterTests
 			}
 		}
 		""";
+
+	// The view's half that leaves its base class to the markup, and the half that names it.
+	private static readonly string[] CodeBehinds =
+		[OwnersCodeBehind, OwnersCodeBehind.Replace("partial class V", "partial class V : ContentControl")];
 
 	// A view that is a ContentControl named "Me", holding a Border "Box", with one visual state holding `content`.
 	private static string NamedView(string content) => $$"""
@@ -352,36 +359,50 @@ public sealed class VisualStateSetterTests
 	private static string Animated(string element, string path) =>
 		$"""<Storyboard><DoubleAnimation Storyboard.TargetName="{element}" Storyboard.TargetProperty="{path}" To="1" /></Storyboard>""";
 
-	/// <summary>An element is of the type it is written as, so an attached property that takes only a type derived from that
-	/// one can't be set on it, by a setter or by an animation. The view itself is of its own class.</summary>
+	/// <summary>An element is of the type it is written as, so a property of a type derived from that one, or an attached
+	/// property that takes only such a type, can't be set on it, by a setter or by an animation. The view itself is of its own
+	/// class.</summary>
 	[Test]
 	[Arguments("Plain", "(local:Badge.Level)", "'Badge.Level' is set on a Badge, not a ContentControl")]
 	[Arguments("Plain", "(local:V.Depth)", "'V.Depth' is set on a V, not a ContentControl")]
 	[Arguments("Me", "(local:Badge.Level)", "'Badge.Level' is set on a Badge, not a ContentControl")]
-	public void An_attached_property_of_a_type_derived_from_the_elements_is_VYSARA021_at_its_line(string element, string path, string why)
+	[Arguments("Plain", "(local:Badge.Count)", "'Badge.Count' does not apply to a ContentControl")]
+	[Arguments("Plain", "(local:V.Reach)", "'V.Reach' does not apply to a ContentControl")]
+	[Arguments("Me", "(local:Badge.Count)", "'Badge.Count' does not apply to a ContentControl")]
+	public void A_property_of_a_type_derived_from_the_elements_is_VYSARA021_at_its_line(string element, string path, string why)
 	{
-		foreach (var content in new[] { Setters($"""<Setter Target="{element}.{path}" Value="1" />"""), Animated(element, path) })
+		foreach (var codeBehind in CodeBehinds)
 		{
-			var diagnostic = XamlGeneratorHarness.Run(NamedView(content), AttachedCodeBehind).Diagnostics.ShouldHaveSingleItem();
-			diagnostic.Id.ShouldBe("VYSARA021");
-			diagnostic.GetMessage().ShouldEndWith(why);
-			diagnostic.Location.GetLineSpan().StartLinePosition.Line.ShouldBe(7);
+			foreach (var content in new[] { Setters($"""<Setter Target="{element}.{path}" Value="1" />"""), Animated(element, path) })
+			{
+				var diagnostic = XamlGeneratorHarness.Run(NamedView(content), codeBehind).Diagnostics.ShouldHaveSingleItem();
+				diagnostic.Id.ShouldBe("VYSARA021");
+				diagnostic.GetMessage().ShouldEndWith(why);
+				diagnostic.Location.GetLineSpan().StartLinePosition.Line.ShouldBe(7);
+			}
 		}
 	}
 
-	/// <summary>The view's class, which its markup derives from the root's type, takes the attached properties that take it,
-	/// and an object a property holds may be of a more derived type than the property's.</summary>
+	/// <summary>The view's class, which its markup derives from the root's type, takes its own properties and the attached
+	/// ones that take it, and an object a property holds may be of a more derived type than the property's.</summary>
 	[Test]
 	[Arguments("Me", "(local:V.Depth)")]
 	[Arguments("Mark", "(local:Badge.Level)")]
 	[Arguments("Box", "(Border.Background).(local:Tint.Amount)")]
-	public void An_attached_property_its_object_may_take_resolves(string element, string path)
+	[Arguments("Me", "(local:V.Reach)")]
+	[Arguments("Me", "(UIElement.Opacity)")]
+	[Arguments("Mark", "(local:Badge.Count)")]
+	[Arguments("Box", "(UIElement.RenderTransform).(TranslateTransform.X)")]
+	public void A_property_its_object_may_take_resolves(string element, string path)
 	{
-		foreach (var content in new[] { Setters($"""<Setter Target="{element}.{path}" Value="1" />"""), Animated(element, path) })
+		foreach (var codeBehind in CodeBehinds)
 		{
-			var xaml = NamedView(content);
-			XamlGeneratorHarness.Run(xaml, AttachedCodeBehind).Diagnostics.ShouldBeEmpty();
-			XamlGeneratorHarness.CompileErrors(xaml, AttachedCodeBehind).ShouldBeEmpty();
+			foreach (var content in new[] { Setters($"""<Setter Target="{element}.{path}" Value="1" />"""), Animated(element, path) })
+			{
+				var xaml = NamedView(content);
+				XamlGeneratorHarness.Run(xaml, codeBehind).Diagnostics.ShouldBeEmpty();
+				XamlGeneratorHarness.CompileErrors(xaml, codeBehind).ShouldBeEmpty();
+			}
 		}
 	}
 }

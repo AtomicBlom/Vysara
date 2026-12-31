@@ -772,14 +772,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 				HandlePropertyElement(gen, scope, var, type, childEl);
 				continue;
 			}
-			// A child the content property can't take is reported here, not left to a C# error in generated code.
-			if (content is { } expected && ContentItemType(type, expected) is { } itemType
-				&& ResolveType(gen.Compilation, childEl.Name.Namespace == XNamespace.None ? Ui : childEl.Name.Namespace, childEl.Name.LocalName) is { } childType
-				&& !gen.Compilation.ClassifyConversion(childType, itemType).IsImplicit)
-			{
-				gen.Report(WrongChildType, childEl, type.Name, childType.Name, expected.Name, itemType.Name);
+			if (content is { } expected && ReportWrongChild(gen, type, expected, childEl))
 				continue;
-			}
 			var childVar = EmitElement(gen, scope, childEl);
 			if (childVar is null)
 				continue;

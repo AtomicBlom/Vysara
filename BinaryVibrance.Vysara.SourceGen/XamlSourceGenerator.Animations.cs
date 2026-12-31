@@ -433,19 +433,20 @@ partial class XamlSourceGenerator
 				gen.Report(BadPropertyPath, attr, raw, $"'{declaring.Name}.{step.Property}' is declared without its value type");
 				return false;
 			}
-			// A step may name a more derived type than the object before it is declared to hold, as WinUI's
-			// (Border.Background).(SolidColorBrush.Color) does; the object found is checked when the animation begins.
-			if (current is not null && !IsAttachedProperty(declaring, step.Property) && !InheritsFrom(current, declaring) && !InheritsFrom(declaring, current))
+			// A step may name a more derived type than the property before it is declared to hold, as WinUI's
+			// (Border.Background).(SolidColorBrush.Color) does; the object found is checked when the animation begins. The
+			// element the path starts from is of the type it is written as, or, for the view itself, of the view's class.
+			var view = i == 0 && target?.Expr == "this" ? gen.PageType : null;
+			if (current is not null && !IsAttachedProperty(declaring, step.Property) && !InheritsFrom(current, declaring)
+				&& !(i > 0 ? InheritsFrom(declaring, current) : view is not null && InheritsFrom(view, declaring)))
 			{
 				gen.Report(BadPropertyPath, attr, raw, $"'{declaring.Name}.{step.Property}' does not apply to a {current.Name}");
 				return false;
 			}
-			// An attached property applies to what its setter takes. That may be a more derived type than a property is declared
-			// to hold, as above, but the element the path starts from is of the type it is written as, or, for the view itself,
-			// of the view's class.
+			// An attached property applies to what its setter takes, which may be a more derived type in the same way.
 			if (current is not null && AttachedSetter(declaring, step.Property) is { } setter
 				&& setter.Parameters[0].Type is INamedTypeSymbol holder && !AttachesTo(setter, current)
-				&& !(i > 0 ? InheritsFrom(holder, current) : target?.Expr == "this" && gen.PageType is { } view && AttachesTo(setter, view)))
+				&& !(i > 0 ? InheritsFrom(holder, current) : view is not null && AttachesTo(setter, view)))
 			{
 				gen.Report(BadPropertyPath, attr, raw, $"'{declaring.Name}.{step.Property}' is set on a {holder.Name}, not a {current.Name}");
 				return false;

@@ -594,38 +594,33 @@ partial class XamlSourceGenerator
 
 	// A content property is a collection (we append children to it) when its type exposes a one-argument Add — on the
 	// type, a base, or an implemented interface (IList<T> etc.). Otherwise it is a single slot we assign.
-	private static bool IsAddable(ITypeSymbol type)
-	{
-		for (var t = type as INamedTypeSymbol; t is not null; t = t.BaseType)
-			if (HasAdd(t))
-				return true;
-		foreach (var i in type.AllInterfaces)
-			if (HasAdd(i))
-				return true;
-		return false;
+	private static bool IsAddable(ITypeSymbol type) => AddedTypes(type).Length > 0;
 
-		static bool HasAdd(INamedTypeSymbol t) =>
-			t.GetMembers("Add").OfType<IMethodSymbol>().Any(m => m is { MethodKind: MethodKind.Ordinary, Parameters.Length: 1 });
+	// What a collection's one-argument Adds take: those its type and its bases declare, or, where they declare none, those of
+	// the interfaces it has (IList<T>'s is ICollection<T>'s). Empty where it is no collection.
+	private static ITypeSymbol[] AddedTypes(ITypeSymbol type)
+	{
+		var own = new List<ITypeSymbol>();
+		for (var t = type as INamedTypeSymbol; t is not null; t = t.BaseType)
+			own.AddRange(Taken(t));
+		return [.. (own.Count > 0 ? own : type.AllInterfaces.SelectMany(Taken)).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default)];
+
+		static IEnumerable<ITypeSymbol> Taken(INamedTypeSymbol t) =>
+			t.GetMembers("Add").OfType<IMethodSymbol>().Where(m => m is { MethodKind: MethodKind.Ordinary, Parameters.Length: 1 }).Select(m => m.Parameters[0].Type);
 	}
 
-	// The type a child element must be to go into `target` on `owner`: what a collection's one-argument Add takes, or the
-	// property's own type. Null where it can't be told, which the C# compiler then checks.
-	private static ITypeSymbol? ContentItemType(INamedTypeSymbol owner, ContentTarget target)
+	// Whether `childEl` is of a type that can't go into `target` on `owner`: none of what a collection's one-argument Adds take,
+	// or not the property's own type. It is reported here, at its line, not left to a C# error in generated code. One that
+	// names no type is not: it reports itself as it is emitted.
+	private static bool ReportWrongChild(Gen gen, INamedTypeSymbol owner, ContentTarget target, XElement childEl)
 	{
-		for (INamedTypeSymbol? t = owner; t is not null; t = t.BaseType)
-		{
-			if (t.GetMembers(target.Name).OfType<IPropertySymbol>().FirstOrDefault() is not { } prop)
-				continue;
-			if (!target.IsCollection)
-				return prop.Type;
-			foreach (var holder in new[] { prop.Type }.Concat(prop.Type.AllInterfaces))
-			{
-				if (holder.GetMembers("Add").OfType<IMethodSymbol>().FirstOrDefault(m => m is { MethodKind: MethodKind.Ordinary, Parameters.Length: 1 }) is { } add)
-					return add.Parameters[0].Type;
-			}
-			return null;
-		}
-		return null;
+		if (FindAnyProperty(owner, target.Name) is not { } prop)
+			return false;
+		var taken = target.IsCollection ? AddedTypes(prop.Type) : [prop.Type];
+		if (taken.Length == 0 || taken.Any(type => FitsOrNamesNoType(gen, childEl, type)))
+			return false;
+		gen.Report(WrongChildType, childEl, owner.Name, childEl.Name.LocalName, target.Name, string.Join(" or ", taken.Select(static type => type.Name)));
+		return true;
 	}
 
 	// Whether markup can build an element of `type`: a class that isn't abstract or a struct, with a parameterless

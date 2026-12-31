@@ -17,14 +17,15 @@ partial class XamlSourceGenerator
 		var dot = localName.IndexOf('.');
 		var owner = localName.Substring(0, dot);
 		var prop = localName.Substring(dot + 1);
+		var isElement = gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(ownerType, frameworkElement);
 
-		// The forms with a grammar of their own.
+		// The forms with a grammar of their own, on an object that has the property.
 		switch (prop)
 		{
-			case "VisualStateGroups" when owner == "VisualStateManager" && gen.FrameworkElementType is { } element && IsAssignableTo(ownerType, element):
+			case "VisualStateGroups" when owner == "VisualStateManager" && isElement:
 				EmitVisualStateGroups(gen, scope, ownerVar, propEl);
 				return;
-			case "Resources":
+			case "Resources" when isElement:
 				EmitResources(gen, scope, ownerVar, propEl);
 				return;
 			case "Template" when FindProperty(ownerType, "Template") is not null:
@@ -39,11 +40,8 @@ partial class XamlSourceGenerator
 			case "ItemsPanel" when FindProperty(ownerType, "ItemsPanel") is not null:
 				EmitItemsPanelProperty(gen, scope, ownerVar, propEl);
 				return;
-			case "ColumnDefinitions" when owner == "Grid":
-				EmitGridDefinitions(gen, scope, ownerVar, propEl, "ColumnDefinitions");
-				return;
-			case "RowDefinitions" when owner == "Grid":
-				EmitGridDefinitions(gen, scope, ownerVar, propEl, "RowDefinitions");
+			case "ColumnDefinitions" or "RowDefinitions" when owner == "Grid" && ResolveType(gen.Compilation, "Grid") is { } grid && IsAssignableTo(ownerType, grid):
+				EmitGridDefinitions(gen, scope, ownerVar, propEl, prop);
 				return;
 		}
 
@@ -73,6 +71,8 @@ partial class XamlSourceGenerator
 			gen.Report(UnknownExtensionMember, propEl, localName);
 		else if (attachedOwner is null)
 			gen.Report(UnknownElement, propEl, owner);
+		else if (FindAnyProperty(attachedOwner, prop) is not null)
+			gen.Report(UnknownProperty, propEl, ownerType.ToDisplayString(), localName); // Owner has it, but this object is no Owner
 		else
 			gen.Report(UnknownProperty, propEl, attachedOwner.ToDisplayString(), prop);
 	}
@@ -163,7 +163,7 @@ partial class XamlSourceGenerator
 		}
 		foreach (var child in children)
 		{
-			if (EmitElement(gen, scope, child) is { } childVar)
+			if (!ReportWrongChild(gen, ownerType, new ContentTarget(member.Name, IsCollection: true), child) && EmitElement(gen, scope, child) is { } childVar)
 				scope.Emit($"{ownerVar}.{member.Name}.Add({childVar});");
 		}
 	}
@@ -687,12 +687,12 @@ partial class XamlSourceGenerator
 				continue;
 			}
 
-			// Resolve Property to the dependency-property static field <TargetType>.<Property>Property, or for an attached
-			// property "Owner.Prop" (prefixed for the extension or a using: namespace) <Owner>.<Prop>Property, and convert
-			// the value for that property's type.
+			// Resolve Property to the dependency-property static field <TargetType>.<Property>Property, or for "Owner.Prop"
+			// (prefixed for the extension or a using: namespace) <Owner>.<Prop>Property, and convert the value for that
+			// property's type.
 			if (ResolveSetterProperty(gen, setterEl, targetType, propName, out var dpOwner) is not { } setterTarget)
 			{
-				gen.Report(BadSetterProperty, setterEl, propName, dpOwner);
+				gen.Report(BadSetterProperty, setterEl.Attribute("Property")!, propName, dpOwner);
 				continue;
 			}
 			var (dp, valueType) = setterTarget;
@@ -722,8 +722,9 @@ partial class XamlSourceGenerator
 	}
 
 	// A Setter's Property: the dependency-property field it names and the property's value type. "Prop" is looked up on
-	// the style's TargetType (with its CLR property giving the type); "Owner.Prop" is an attached property, looked up on
-	// Owner, typed by the field. Null when it does not resolve, with `owner` naming where it was looked for.
+	// the style's TargetType (with its CLR property giving the type); "Owner.Prop" is looked up on Owner, typed by the
+	// field, and is an attached property or one the TargetType has too, whichever class it is named through (Button.Background
+	// for a Slider is Control's). Null when it does not resolve, with `owner` naming where it was looked for.
 	private static (IFieldSymbol Field, ITypeSymbol ValueType)? ResolveSetterProperty(Gen gen, XElement setterEl, INamedTypeSymbol targetType, string propName, out string owner)
 	{
 		var dot = propName.LastIndexOf('.');
@@ -736,11 +737,17 @@ partial class XamlSourceGenerator
 		}
 
 		var ownerName = propName.Substring(0, dot);
+		var property = propName.Substring(dot + 1);
 		var ownerType = ResolveTypeName(gen, setterEl, ownerName);
 		owner = ownerType?.ToDisplayString() ?? ownerName;
-		return ownerType is not null && FindDependencyProperty(ownerType, propName.Substring(dot + 1)) is { } attached && DependencyValueType(attached) is { } valueType
-			? (attached, valueType)
-			: null;
+		if (ownerType is null || FindDependencyProperty(ownerType, property) is not { } named || DependencyValueType(named) is not { } valueType)
+			return null;
+		if (!IsAttachedProperty(named.ContainingType, property) && !InheritsFrom(targetType, named.ContainingType))
+		{
+			owner = targetType.ToDisplayString();
+			return null;
+		}
+		return (named, valueType);
 	}
 
 	// <Setter.Value>: text converted for the property, or one object, made once and shared by every element the style
