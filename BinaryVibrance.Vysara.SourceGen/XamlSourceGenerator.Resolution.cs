@@ -792,18 +792,20 @@ partial class XamlSourceGenerator
 	}
 
 	// Report each attribute of `el` that isn't one of `taken`, where `el` is markup the generator reads rather than an object
-	// it builds: a Style, a style's Setter, a property element. An x: directive there means nothing either, x:Name included,
-	// but for x:Uid, which is ignored with a warning wherever it is, as an attribute in a foreign namespace is. `takes` tells
-	// the reader what `el` does take.
+	// it builds: a Style, a style's Setter, a ResourceDictionary, a property element. An x: directive there means nothing
+	// either, and is an error but for those ignored with a warning, as an attribute in a foreign namespace is: x:Uid, and an
+	// x:Key or an x:Name (with its x:FieldModifier) on a Setter or a ResourceDictionary (IsDirective). WinUI takes no name on
+	// a property element, and takes a Style's for its key. `takes` tells the reader what `el` does take.
 	private static void ReportOtherAttributes(Gen gen, XElement el, string takes, params XName[] taken)
 	{
+		var mayBeNamed = el.Name.LocalName is "Setter" or "ResourceDictionary";
 		foreach (var attr in el.Attributes())
 		{
 			var ns = attr.Name.Namespace;
 			var local = attr.Name.LocalName;
 			if (attr.IsNamespaceDeclaration || IsIgnorable(el, ns) || taken.Contains(attr.Name))
 				continue;
-			if (ns == X && local == "Uid")
+			if (ns == X && (local == "Uid" || mayBeNamed && (local is "Name" or "Key" || local == "FieldModifier" && el.Attribute(X + "Name") is not null)))
 				IsDirective(gen, el, attr);
 			else if (ns != X && ns != XNamespace.None && ns != ExtensionNs && !local.Contains('.'))
 				gen.Report(IgnoredContent, attr, $"attribute '{local}' in XML namespace '{ns.NamespaceName}'");
@@ -826,6 +828,14 @@ partial class XamlSourceGenerator
 				ReportOtherAttributes(gen, child, " (a property element takes no attributes, only the property's value inside it)");
 			ReportPropertyElementAttributes(gen, child);
 		}
+	}
+
+	// Report the text in `el`, where `el` holds only elements, or nothing: WinUI's XAML compiler refuses text there too. `takes`
+	// tells the reader what it does take.
+	private static void ReportText(Gen gen, XElement el, string takes)
+	{
+		if (el.Nodes().OfType<XText>().FirstOrDefault(static t => !string.IsNullOrWhiteSpace(t.Value)) is { } text)
+			gen.Report(OutsideSubset, text, $"Text in <{el.Name.LocalName}>", $" ({takes})");
 	}
 
 	// Note in `given`, which holds what an object's markup has set so far, that `at` sets `property`: a property of the
@@ -880,9 +890,16 @@ partial class XamlSourceGenerator
 	private static DiagnosticInfo MakeDiagnostic(DiagnosticDescriptor descriptor, string path, SourceText text, XObject node, string[] args)
 	{
 		var li = (IXmlLineInfo)node;
-		return li.HasLineInfo()
-			? MakeDiagnostic(descriptor, path, text, li.LineNumber, li.LinePosition, NodeLength(node), args)
-			: MakeDiagnostic(descriptor, path, text, 1, 1, args);
+		if (!li.HasLineInfo())
+			return MakeDiagnostic(descriptor, path, text, 1, 1, args);
+		var (line, col) = (li.LineNumber, li.LinePosition);
+		// A text run starts straight after the tag before it, white space included, which may be lines above what it says.
+		if (node is XText run)
+		{
+			foreach (var c in run.Value.TakeWhile(char.IsWhiteSpace))
+				(line, col) = c == '\n' ? (line + 1, 1) : (line, col + 1);
+		}
+		return MakeDiagnostic(descriptor, path, text, line, col, NodeLength(node), args);
 	}
 
 	private static DiagnosticInfo MakeDiagnostic(DiagnosticDescriptor descriptor, string path, SourceText text, int line, int col, string[] args) =>
@@ -902,12 +919,12 @@ partial class XamlSourceGenerator
 	}
 
 	// The character width of a node's offending token, so the squiggle covers it rather than collapsing to a caret:
-	// an attribute spans its whole `name="value"` form, a text run its content, and an element its (possibly prefixed)
-	// tag name — the token the line info points at.
+	// an attribute spans its whole `name="value"` form, a text run the first line of what it says, and an element its
+	// (possibly prefixed) tag name — the token the line info points at.
 	private static int NodeLength(XObject node) => node switch
 	{
 		XAttribute attr => attr.ToString().Length,
-		XText t => t.Value.Length,
+		XText t => t.Value.Trim().Split('\n')[0].TrimEnd().Length,
 		XElement el => el.Name.LocalName.Length + (el.GetPrefixOfNamespace(el.Name.Namespace) is { Length: > 0 } p ? p.Length + 1 : 0),
 		_ => 0,
 	};

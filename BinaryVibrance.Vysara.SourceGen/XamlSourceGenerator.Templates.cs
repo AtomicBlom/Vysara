@@ -266,11 +266,15 @@ partial class XamlSourceGenerator
 	{
 		var groupsVar = NewName(gen, "__vsg");
 		scope.Emit($"var {groupsVar} = new global::System.Collections.Generic.List<global::BinaryVibrance.Vysara.Animation.VisualStateGroup>();");
+		ReportText(gen, propEl, "it holds VisualStateGroups");
+		// GoToState goes to the first state with a name, so a later one of that name would never be entered.
+		var reachable = new HashSet<string>(StringComparer.Ordinal);
 		foreach (var groupEl in propEl.Elements())
 		{
 			if (groupEl.Name.LocalName != "VisualStateGroup") { gen.Report(BadPropertyElement, groupEl, groupEl.Name.LocalName); continue; }
 			var groupVar = NewName(gen, "__vsgrp");
 			var groupName = StateName(gen, groupEl);
+			ReportText(gen, groupEl, "a VisualStateGroup holds VisualStates");
 			scope.Emit($"var {groupVar} = new global::BinaryVibrance.Vysara.Animation.VisualStateGroup {{ Name = {Quote(groupName)} }};");
 			// The group's states by name, which its transitions' From and To are checked against, ignoring case as WinUI matches
 			// them; its transitions are emitted after its states, wherever they are written.
@@ -293,6 +297,9 @@ partial class XamlSourceGenerator
 				}
 				var stateName = StateName(gen, stateEl);
 				stateNames.Add(stateName);
+				if (stateName.Length > 0 && !reachable.Add(stateName))
+					gen.Report(OutsideSubset, stateEl.Attribute(X + "Name")!, $"A second VisualState named '{stateName}' on one element", " (GoToState goes to the first)");
+				ReportText(gen, stateEl, "a VisualState holds a Storyboard and VisualState.Setters");
 				// A state holds one Storyboard and one VisualState.Setters; WinUI's triggers are reported rather than dropped.
 				XElement? sbEl = null, settersEl = null;
 				foreach (var child in stateEl.Elements())
@@ -398,7 +405,7 @@ partial class XamlSourceGenerator
 	{
 		foreach (var attr in el.Attributes())
 		{
-			if (attr.IsNamespaceDeclaration || IsIgnorable(el, attr.Name.Namespace) || IsDirective(gen, el, attr))
+			if (attr.IsNamespaceDeclaration || IsIgnorable(el, attr.Name.Namespace) || IsDirective(gen, el, attr, named: true))
 				continue;
 			gen.Report(OutsideSubset, attr, $"'{attr.Name.LocalName}' on a {el.Name.LocalName}",
 				attr.Name.LocalName == "Name" ? " (WinUI names a state or group with x:Name)" : "");
@@ -418,11 +425,11 @@ partial class XamlSourceGenerator
 	// to, so one template is shared by every control that uses it, set directly, kept as a resource or set by a style.
 	// TargetType (optional) types the data root so non-Content {TemplateBinding}s and storyboard targets resolve; without
 	// one it is `targetType`, the control's type where that is known.
-	private static string? ControlTemplateValue(Gen gen, XElement templateEl, INamedTypeSymbol targetType)
+	private static string? ControlTemplateValue(Gen gen, XElement templateEl, INamedTypeSymbol targetType, bool isResource = false)
 	{
 		var dataRootType = ResolveTypeName(gen, templateEl, templateEl.Attribute("TargetType")?.Value) ?? targetType;
 		var method = EmitTemplateFactory(gen, templateEl, isControlTemplate: true,
-			paramDecl: "global::BinaryVibrance.Vysara.Controls.Control __tc", castLocal: null, dataRootExpr: "__tc", dataRootType: dataRootType);
+			paramDecl: "global::BinaryVibrance.Vysara.Controls.Control __tc", castLocal: null, dataRootExpr: "__tc", dataRootType: dataRootType, isResource: isResource);
 		return method is null ? null : $"new global::BinaryVibrance.Vysara.Controls.ControlTemplate {{ Factory = {method} }}";
 	}
 
@@ -489,9 +496,9 @@ partial class XamlSourceGenerator
 	// Emit a static factory method that news the template subtree and returns its root as `returnType`, then return its
 	// name. `pageExpr` reaches the page inside it, where it takes one, and `outerResources` the resources above it.
 	private static string? EmitTemplateFactory(Gen gen, XElement templateEl, bool isControlTemplate, string paramDecl, string? castLocal, string dataRootExpr, INamedTypeSymbol? dataRootType,
-		string returnType = "global::BinaryVibrance.Vysara.FrameworkElement", string? pageExpr = null, string? outerResources = null)
+		string returnType = "global::BinaryVibrance.Vysara.FrameworkElement", string? pageExpr = null, string? outerResources = null, bool isResource = false)
 	{
-		ReportTemplateMarkup(gen, templateEl, isControlTemplate);
+		ReportTemplateMarkup(gen, templateEl, isControlTemplate, isResource);
 		var roots = TemplateRoots(templateEl);
 		var rootChild = roots.FirstOrDefault();
 		if (rootChild is null) { gen.Report(BadPropertyElement, templateEl, templateEl.Name.LocalName); return null; }
@@ -557,14 +564,15 @@ partial class XamlSourceGenerator
 		templateEl.Elements().Where(e => !e.Name.LocalName.Contains('.') && !IsIgnorable(e, e.Name.Namespace)).ToList();
 
 	// Report what the template element itself carries that it doesn't build: a directive it doesn't take (x:DataType
-	// anywhere but a DataTemplate, x:DefaultBindMode, …), any attribute but a ControlTemplate's TargetType, and a property
-	// element. x:Key and x:DataType are read by the code that keeps or types the template.
-	private static void ReportTemplateMarkup(Gen gen, XElement templateEl, bool isControlTemplate)
+	// anywhere but a DataTemplate, x:DefaultBindMode, an x:Key where it is no resource, …), any attribute but a
+	// ControlTemplate's TargetType, a property element, and text. x:Key and x:DataType are read by the code that keeps or
+	// types the template.
+	private static void ReportTemplateMarkup(Gen gen, XElement templateEl, bool isControlTemplate, bool isResource)
 	{
 		foreach (var attr in templateEl.Attributes())
 		{
 			var ns = attr.Name.Namespace;
-			if (attr.IsNamespaceDeclaration || IsIgnorable(templateEl, ns) || IsDirective(gen, templateEl, attr)
+			if (attr.IsNamespaceDeclaration || IsIgnorable(templateEl, ns) || IsDirective(gen, templateEl, attr, keyed: isResource)
 				|| (isControlTemplate && ns == XNamespace.None && attr.Name.LocalName == "TargetType"))
 				continue;
 			if (ns != XNamespace.None)
@@ -578,6 +586,7 @@ partial class XamlSourceGenerator
 			if (child.Name.LocalName.Contains('.') && !IsIgnorable(child, child.Name.Namespace))
 				gen.Report(BadPropertyElement, child, child.Name.LocalName);
 		}
+		ReportText(gen, templateEl, "a template holds the one element it builds");
 	}
 
 	// A {TemplateBinding source} wire: the templated control's property flows OneWay into a template part's property.
@@ -629,10 +638,11 @@ partial class XamlSourceGenerator
 	{
 		// <X.Resources> holds keyed resources, optionally wrapped in an explicit <ResourceDictionary> that may also merge
 		// inline dictionaries.
+		ReportText(gen, propEl, "it holds resources");
 		var items = ObjectChildren(propEl);
 		if (items.Count == 1 && items[0].Name.LocalName == "ResourceDictionary")
 		{
-			ReportDictionarySource(gen, items[0]);
+			ReportDictionaryMarkup(gen, items[0]);
 			items = ObjectChildren(items[0]);
 		}
 
@@ -646,6 +656,7 @@ partial class XamlSourceGenerator
 				continue;
 			}
 
+			ReportText(gen, resEl, "it holds ResourceDictionary elements");
 			// The merged list is rebuilt on every InitializeComponent, so a hot-reload rebuild does not merge twice. Each
 			// dictionary joins the list before it is filled, so a style can be BasedOn one declared earlier in it.
 			if (scope.MergedOwners.Add(ownerVar))
@@ -657,7 +668,7 @@ partial class XamlSourceGenerator
 					gen.Report(BadPropertyElement, mergedEl, $"{mergedEl.Name.LocalName} (MergedDictionaries holds ResourceDictionary elements)");
 					continue;
 				}
-				ReportDictionarySource(gen, mergedEl);
+				ReportDictionaryMarkup(gen, mergedEl);
 				var mergedVar = NewName(gen, "__merged");
 				scope.Emit($"var {mergedVar} = new global::BinaryVibrance.Vysara.ResourceDictionary();");
 				scope.Emit($"{ownerVar}.Resources.MergedDictionaries.Add({mergedVar});");
@@ -671,24 +682,30 @@ partial class XamlSourceGenerator
 	// One keyed resource into the dictionary `dictionaryExpr`: a Style, a ControlTemplate shared by the controls that name
 	// it (Template="{StaticResource Key}"), or any other object, such as a brush shared by the elements that name it with
 	// {StaticResource}. A resource lookup made while building it (a BasedOn) starts from `ownerVar`. Data and items-panel
-	// templates are set with <X.ItemTemplate> and the like, not kept as resources.
+	// templates are set with <X.ItemTemplate> and the like, not kept as resources. A key the dictionary has been given is
+	// reported, as WinUI's XAML compiler does, since the later resource would quietly take its place.
 	private static void EmitResourceEntry(Gen gen, Scope scope, string ownerVar, string dictionaryExpr, XElement resEl)
 	{
-		var key = resEl.Attribute(X + "Key")?.Value;
+		var keyAttr = resEl.Attribute(X + "Key");
 		// A style with a TargetType and no key is that type's implicit style, as in WinUI
-		if (key is null && resEl.Name.LocalName == "Style")
+		if (keyAttr is null && resEl.Name.LocalName == "Style")
 		{
+			if (ResolveTypeName(gen, resEl, resEl.Attribute("TargetType")?.Value) is { } styled && !scope.ResourceKeys.Add((dictionaryExpr, null, Fq(styled))))
+				gen.Report(OutsideSubset, resEl, $"A second Style for {styled.Name} with no x:Key in one ResourceDictionary", " (each is keyed by its TargetType)");
 			if (EmitStyle(gen, scope, ownerVar, resEl) is { } implicitStyle)
 				scope.Emit($"{dictionaryExpr}.Add({implicitStyle});");
 			return;
 		}
-		if (key is null) { gen.Report(BadPropertyElement, resEl, $"{resEl.Name.LocalName} (resource needs an x:Key; only a Style may go without one)"); return; }
+		if (keyAttr is null) { gen.Report(BadPropertyElement, resEl, $"{resEl.Name.LocalName} (resource needs an x:Key; only a Style may go without one)"); return; }
 		if (resEl.Name.LocalName is "DataTemplate" or "ItemsPanelTemplate") { gen.Report(BadPropertyElement, resEl, resEl.Name.LocalName); return; }
+		var key = keyAttr.Value;
+		if (!scope.ResourceKeys.Add((dictionaryExpr, key, null)))
+			gen.Report(OutsideSubset, keyAttr, $"A second resource with the x:Key '{key}' in one ResourceDictionary", " (each needs a key of its own)");
 		var valueVar = resEl.Name.LocalName switch
 		{
 			"Style" => EmitStyle(gen, scope, ownerVar, resEl),
-			"ControlTemplate" => ControlTemplateValue(gen, resEl, gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.Controls.Control")!),
-			_ => EmitElement(gen, scope, resEl),
+			"ControlTemplate" => ControlTemplateValue(gen, resEl, gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.Controls.Control")!, isResource: true),
+			_ => EmitElement(gen, scope, resEl, isResource: true),
 		};
 		if (valueVar is null)
 			return;
@@ -697,11 +714,14 @@ partial class XamlSourceGenerator
 			resEl.Name.LocalName == "Style" ? ResolveTypeName(gen, resEl, resEl.Attribute("TargetType")?.Value) : null));
 	}
 
-	// A dictionary loaded from a file (Source="…") needs that file at runtime, which an inline-only subset cannot give.
-	private static void ReportDictionarySource(Gen gen, XElement dictionaryEl)
+	// Report what a <ResourceDictionary> carries beside its resources: text, any attribute, and a Source, which names a file
+	// the dictionary would need at runtime, where an inline-only subset has none.
+	private static void ReportDictionaryMarkup(Gen gen, XElement dictionaryEl)
 	{
 		if (dictionaryEl.Attribute("Source") is { } source)
 			gen.Report(BadPropertyElement, source, "ResourceDictionary Source (a dictionary loaded from another file)");
+		ReportOtherAttributes(gen, dictionaryEl, " (a ResourceDictionary only holds resources)", "Source");
+		ReportText(gen, dictionaryEl, "it holds resources");
 	}
 
 	private static string? EmitStyle(Gen gen, Scope scope, string ownerVar, XElement styleEl)
@@ -725,7 +745,9 @@ partial class XamlSourceGenerator
 				gen.Report(UnsupportedMarkup, basedOn, $"BasedOn=\"{basedOn.Value.Trim()}\" (a base style is named with {{StaticResource Key}})");
 		}
 		scope.Emit($"var {styleVar} = new global::BinaryVibrance.Vysara.Style {{ TargetType = typeof({Fq(targetType)}),{basedOnInit} }};");
+		ReportText(gen, styleEl, "a Style holds Setters");
 		var setterCount = 0;
+		var set = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
 
 		foreach (var setterEl in ObjectChildren(styleEl))
 		{
@@ -745,6 +767,7 @@ partial class XamlSourceGenerator
 				gen.Report(BadPropertyElement, setterEl, "Setter (needs Property, and Value as an attribute or a <Setter.Value>)");
 				continue;
 			}
+			ReportText(gen, setterEl, "a Setter's value is its Value, or a <Setter.Value>");
 
 			// Resolve Property to the dependency-property static field <TargetType>.<Property>Property, or for "Owner.Prop"
 			// (prefixed for the extension or a using: namespace) <Owner>.<Prop>Property, and convert the value for that
@@ -762,6 +785,10 @@ partial class XamlSourceGenerator
 				gen.Report(UnknownProperty, setterEl.Attribute("Property")!, targetType.ToDisplayString(), propName);
 				continue;
 			}
+
+			// The later of two setters for one property is what the elements would show, as in WinUI, and the first nothing.
+			if (!set.Add(dp))
+				gen.Report(OutsideSubset, setterEl.Attribute("Property")!, $"Setting {propName} with two Setters of one Style", " (set it once)");
 
 			string? code;
 			if (valueEl is not null)
@@ -886,6 +913,7 @@ partial class XamlSourceGenerator
 		var definition = collection == "RowDefinitions" ? "RowDefinition" : "ColumnDefinition";
 		var sizeName = collection == "RowDefinitions" ? "Height" : "Width";
 		var sizeElementName = $"{definition}.{sizeName}";
+		ReportText(gen, propEl, $"it holds {definition}s");
 		foreach (var def in propEl.Elements())
 		{
 			if (IsIgnorable(def, def.Name.Namespace))

@@ -130,10 +130,11 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 	// The x: directives Vysara reads, and where: x:Name on any element (and on a visual state or group), x:FieldModifier
 	// beside it, x:Key on a resource, x:Class on the root and x:DataType on a DataTemplate. x:Uid is ignored with a
 	// warning, since with no localization resources the text the markup writes is the text WinUI would show without a
-	// resource for it. Every other directive (x:Load, x:Phase, x:DeferLoadStrategy, x:DefaultBindMode, …) is reported
-	// where it is written, not skipped, since skipping it changes what the view does: an x:Load="False" element would be
-	// loaded.
-	private static bool IsDirective(Gen gen, XElement el, XAttribute attr, bool isRoot = false)
+	// resource for it. So are an x:Name on markup no object is kept for (a RowDefinition, a Storyboard: not `named`) and an
+	// x:Key on what is no resource (not `keyed`): WinUI takes both, and the view shows the same without them. Every other
+	// directive (x:Load, x:Phase, x:DeferLoadStrategy, x:DefaultBindMode, …) is reported where it is written, not skipped,
+	// since skipping it changes what the view does: an x:Load="False" element would be loaded.
+	private static bool IsDirective(Gen gen, XElement el, XAttribute attr, bool isRoot = false, bool named = false, bool keyed = false)
 	{
 		if (attr.Name.Namespace != X)
 			return false;
@@ -141,6 +142,12 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		{
 			case "Uid":
 				gen.Report(IgnoredContent, attr, $"x:Uid '{attr.Value}' on {el.Name.LocalName}, so its text is what the markup writes");
+				return true;
+			case "Name" when !named:
+				gen.Report(IgnoredContent, attr, $"x:Name '{attr.Value}' on {el.Name.LocalName}, so there is no field for it and no storyboard or setter can name it");
+				return true;
+			case "Key" when !keyed:
+				gen.Report(IgnoredContent, attr, $"x:Key '{attr.Value}' on {el.Name.LocalName}, so no {{StaticResource}} finds it (only what a ResourceDictionary holds has a key)");
 				return true;
 			case "FieldModifier":
 				if (!TryFieldModifier(attr.Value, out _))
@@ -370,6 +377,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public List<string> ResourceOwners { get; init; } = [];
 		// The keyed resources written so far in this scope, which a style's BasedOn is checked against (UnfitBase).
 		public List<KeyedResource> KeyedResources { get; } = [];
+		// The keys given so far in each dictionary this scope fills: an x:Key, or for an implicit style the type it styles.
+		public HashSet<(string Dictionary, string? Key, string? StyleFor)> ResourceKeys { get; } = [];
 		// The elements whose merged dictionaries have been cleared to be built afresh, so a second place that adds some keeps
 		// the first's.
 		public HashSet<string> MergedOwners { get; } = [];
@@ -612,7 +621,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		return false;
 	}
 
-	private static string? EmitElement(Gen gen, Scope scope, XElement el, bool isRoot = false)
+	private static string? EmitElement(Gen gen, Scope scope, XElement el, bool isRoot = false, bool isResource = false)
 	{
 		gen.Ct.ThrowIfCancellationRequested();
 
@@ -695,7 +704,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		foreach (var attr in el.Attributes())
 		{
 			var attrNs = attr.Name.Namespace;
-			if (attr.IsNamespaceDeclaration || IsIgnorable(el, attrNs) || IsDirective(gen, el, attr, isRoot))
+			if (attr.IsNamespaceDeclaration || IsIgnorable(el, attrNs) || IsDirective(gen, el, attr, isRoot, named: true, keyed: isResource))
 				continue;
 			if (attrNs == ExtensionNs || attr.Name.LocalName.Contains('.'))
 			{
