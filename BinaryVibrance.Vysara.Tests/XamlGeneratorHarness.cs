@@ -98,13 +98,14 @@ internal static class XamlGeneratorHarness
 	}
 
 	/// <summary>Run the generator, compile what it writes with <paramref name="codeBehind"/>, and load the result, for a test
-	/// of what a view does at run time that this project's own build can't hold, since the generator reports it.</summary>
-	public static System.Reflection.Assembly Load(string xaml, string codeBehind)
+	/// of what a view does at run time that this project's own build can't hold, since the generator reports it.
+	/// <paramref name="unseen"/> is as in <see cref="CompileErrors"/>.</summary>
+	public static System.Reflection.Assembly Load(string xaml, string codeBehind, string unseen = "")
 	{
 		var (driver, compilation) = Create(xaml, codeBehind);
 		driver.RunGeneratorsAndUpdateCompilation(compilation, out var generated, out _);
 		using var image = new System.IO.MemoryStream();
-		var emitted = generated.Emit(image);
+		var emitted = generated.AddSyntaxTrees(CSharpSyntaxTree.ParseText(unseen)).Emit(image);
 		if (!emitted.Success)
 			throw new InvalidOperationException(string.Join("\n", emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
 		image.Position = 0;

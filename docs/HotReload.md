@@ -127,5 +127,9 @@ nest a view in XAML, give it an unsealed root (a `ContentControl`) and name that
 half of the inner view, so without the base an attribute on `<local:StatsPanel>` (a `Margin`, a `Grid.Row`) is
 VYSARA004.
 
+An inheritance view keeps its `Resources` through a rebuild, with what the last build put there. A `{StaticResource}`
+whose key the view writes only after it (VYSARA034) therefore finds it once the view has been rebuilt, and nothing again
+after a restart: heed the warning, not what the rebuilt view shows.
+
 Transient per-view UI state (a pressed button, an in-flight animation) is reset by a rebuild — expected for a
 dev-loop refresh.

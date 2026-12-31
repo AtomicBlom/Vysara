@@ -5,6 +5,7 @@ using System.Xml.Linq;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 using BinaryVibrance.Vysara.Markup;
 
@@ -407,17 +408,18 @@ partial class XamlSourceGenerator
 	// A {StaticResource key} lookup made while the tree is being built. No element is parented until its subtree is done,
 	// so `fromVar`'s own Parent chain does not reach the markup ancestors yet: the lookup asks `fromVar`, then each markup
 	// ancestor that may have resources by now (Scope.AskedOwners), innermost first, and in a DataTemplate or an
-	// ItemsPanelTemplate then what is above the template (EmitOuterResources). Each FindResource also walks that element's
-	// runtime Parent chain, which is how a ControlTemplate reaches the resources above the control it templates. Null for
-	// `fromVar` is an object that is no element (a brush's stop, a TextHighlighter), which has no resources and no parent of
-	// its own. A key the markup shows it can't find is reported at `at`, the attribute that names it.
+	// ItemsPanelTemplate then what is above the template (EmitOuterResources). A FindResource also walks that element's
+	// runtime Parent chain, which is how a ControlTemplate reaches the resources above the control it templates. A `fromVar`
+	// that is no element (a brush), or is null (a brush's stop, a TextHighlighter), has no resources and no parent of its own.
+	// A key the markup shows it can't find is reported at `at`, the attribute that names it.
 	private static string ResourceLookup(Gen gen, Scope scope, XAttribute at, string? fromVar, string key)
 	{
-		ReportLateResource(gen, scope, at, fromVar, key);
-		var owners = scope.AskedOwners.Select(static owner => owner.Expr).Where(owner => owner != fromVar);
-		if (fromVar is not null)
-			owners = owners.Prepend(fromVar);
-		var lookups = owners.Select(owner => $"{owner}.FindResource({Quote(key)})");
+		var from = scope.ResourceOwners.Find(owner => owner.Expr == fromVar);
+		ReportLateResource(gen, scope, at, from, key);
+		var owners = scope.AskedOwners.Where(owner => owner != from);
+		if (from is not null)
+			owners = owners.Prepend(from);
+		var lookups = owners.Select(owner => owner.Find(key));
 		if (scope.OuterResources is { } outer)
 			lookups = lookups.Append($"{outer}({Quote(key)})");
 		var lookup = string.Join(" ?? ", lookups);
@@ -431,11 +433,11 @@ partial class XamlSourceGenerator
 	// element around it writes may be meant to come from C#, so it isn't reported, nor is any in a ControlTemplate, which
 	// finds its keys from the control it is applied to. A resource that names its own key means one from further up, so it is
 	// reported only where there is none and C# can't have given one.
-	private static void ReportLateResource(Gen gen, Scope scope, XAttribute at, string? fromVar, string key)
+	private static void ReportLateResource(Gen gen, Scope scope, XAttribute at, ResourceOwner? from, string key)
 	{
 		if (scope.IsControlTemplate || scope.ResourceOwners.Any(owner => owner.Added.Contains(key)))
 			return;
-		var fromCode = fromVar is not null && scope.FilledByCode.Contains(fromVar)
+		var fromCode = from is not null && scope.FilledByCode.Contains(from.Expr)
 			|| scope.AskedOwners.Any(owner => scope.FilledByCode.Contains(owner.Expr));
 		// A template asks the dictionaries above it as it builds something, by when each whose <X.Resources> had begun before the
 		// template holds all that the markup writes in it, and whatever C# has added since. One that builds before the dictionary
@@ -478,6 +480,12 @@ partial class XamlSourceGenerator
 	// Whether a type or a member is the application's, or a library's that it uses, and not Vysara's.
 	private static bool IsOutsideVysara(Gen gen, ISymbol symbol) =>
 		!SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, gen.FrameworkElementType?.ContainingAssembly);
+
+	// Whether `type` may be another view, or derive from one, whose base the generator can't see. A view's class is partial,
+	// since the generator writes the other half of it.
+	private static bool MayBeView(Gen gen, INamedTypeSymbol type) =>
+		WithUnseenBase(gen, type) is { } view
+			&& view.DeclaringSyntaxReferences.Any(r => r.GetSyntax(gen.Ct) is TypeDeclarationSyntax declaration && declaration.Modifiers.Any(SyntaxKind.PartialKeyword));
 
 	// The resources with `key` that an element's <X.Resources> writes, those of its merged dictionaries included, in order.
 	private static IEnumerable<XElement> WrittenResources(XElement element, string key)
@@ -524,14 +532,13 @@ partial class XamlSourceGenerator
 		return resources;
 
 		// Before an owner's <X.Resources>, the dictionary C# has given it, if any, is taken now: asked for later, the owner would
-		// have the one the markup makes it after the template, which isn't there for it. It is read as FrameworkElement's, since
-		// an application's own control may have another property named Resources.
+		// have the one the markup makes it after the template, which isn't there for it.
 		string Dictionary(ResourceOwner owner)
 		{
 			if (owner.Written)
-				return $"{owner.Expr}.Resources";
+				return owner.Dictionary;
 			var given = NewName(gen, "__given");
-			scope.Emit($"var {given} = ((global::BinaryVibrance.Vysara.FrameworkElement){owner.Expr}).Resources;");
+			scope.Emit($"var {given} = {owner.Dictionary};");
 			return given;
 		}
 	}

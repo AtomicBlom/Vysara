@@ -411,6 +411,9 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 	// An element that can have resources of its own: the expression that reaches it, and its markup.
 	private sealed record ResourceOwner(string Expr, XElement Markup)
 	{
+		// On the view itself and an application's own control, what reaches FrameworkElement's Resources, since its class may have
+		// another property of that name; null on Vysara's own elements.
+		public string? OwnDictionary { get; init; }
 		// Whether its <X.Resources> are emitted, or being, and the keys they have given its dictionary so far.
 		public bool Written { get; set; }
 		public HashSet<string> Added { get; } = [];
@@ -418,6 +421,16 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// control, and an element an application's attached property is set on. A style can set such a property as well, but
 		// WinUI finds nothing in an element that one gave it.
 		public bool Given { get; set; }
+
+		// What reaches its dictionary, which is what its <X.Resources> fill once they have begun.
+		public string Dictionary => Written || OwnDictionary is null ? $"{Expr}.Resources" : OwnDictionary;
+
+		// The lookup of `key` from here. The view and an application's own control are asked for their dictionary alone: a view
+		// that hot reload builds again is in a tree, and a FindResource would find what is above it there, which isn't above it
+		// when the application starts; and their class may have another FindResource.
+		public string Find(string key) => OwnDictionary is null
+			? $"{Expr}.FindResource({Quote(key)})"
+			: $"global::BinaryVibrance.Vysara.Generated.OwnResources.Find({Dictionary}, {Quote(key)})";
 	}
 
 	// The view's x:Name'd elements and their types, which a path from the view's root may start at (an {x:Bind}'s on the
@@ -709,10 +722,20 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		var ownCode = var == "this" || IsOutsideVysara(gen, type);
 		if (ownCode)
 			scope.FilledByCode.Add(var);
-		// This element is a resource owner for itself and its subtree only.
+		// This element is a resource owner for itself and its subtree only. A view whose base the generator can't see is taken for
+		// the element that it most likely is, and is asked at run time whether it is one.
 		var resourceDepth = scope.ResourceOwners.Count;
-		if (isFrameworkElement)
-			scope.ResourceOwners.Add(new ResourceOwner(var, el) { Given = ownCode });
+		var isElement = isFrameworkElement || MayBeView(gen, type);
+		if (isElement)
+		{
+			scope.ResourceOwners.Add(new ResourceOwner(var, el)
+			{
+				Given = ownCode,
+				OwnDictionary = !ownCode ? null
+					: isFrameworkElement ? $"((global::BinaryVibrance.Vysara.FrameworkElement){var}).Resources"
+					: $"((object){var} as global::BinaryVibrance.Vysara.FrameworkElement)?.Resources",
+			});
+		}
 		RecordElementSource(gen, scope, el, type, var);
 
 		// The element carries its x:Name at run time, as in WinUI, which is what a diagnostics tool addresses it by.
@@ -797,7 +820,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 			}
 
 			// {StaticResource key} / {x:Null} / {x:Static Owner.Member}
-			if (TryMarkupValue(gen, scope, attr, isFrameworkElement ? var : null, inner, prop.Type, name, out var markupCode))
+			if (TryMarkupValue(gen, scope, attr, isElement ? var : null, inner, prop.Type, name, out var markupCode))
 			{
 				if (markupCode is not null)
 					EmitSet(gen, scope, attr, type, var, prop, markupCode);

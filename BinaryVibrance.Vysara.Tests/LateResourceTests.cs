@@ -5,10 +5,11 @@ using BinaryVibrance.Vysara.Media;
 namespace BinaryVibrance.Vysara.Tests;
 
 /// <summary>
-/// A {StaticResource} whose key C# puts in the Resources of the view, of an application's own control, or of an element that
-/// an application's attached property is set on, before the markup is built, which it finds, and one whose key an element around it writes, but only after it: VYSARA033 where nothing it
-/// looks in can hold the key, and VYSARA034, a warning, where C# may have put it there. Each view here is built and run as
-/// well, with C# that supplies the key and without, so the reports are held to what the generated lookup finds.
+/// A {StaticResource} finds a key that C# has put in the Resources of the view, of an application's own control, or of an
+/// element that an application's attached property is set on. One whose key an element around it writes, but only after it, is
+/// VYSARA033 where nothing it looks in can hold the key, and VYSARA034, a warning, where C# may have put it there. Each view
+/// here is built and run as well, with C# that supplies the key and without, so the reports are held to what the generated
+/// lookup finds.
 /// </summary>
 public sealed class LateResourceTests
 {
@@ -25,15 +26,18 @@ public sealed class LateResourceTests
 	// of a sealed type, which the view makes as it is built.
 	private const string Derivable = "ContentControl";
 	private const string Sealed = "StackPanel";
+	// A view whose code-behind names no base, which is all the generator sees of it.
+	private const string BaseUnseen = "local:Gate";
+	private const string UnseenHalf = "namespace Demo { partial class Gate : BinaryVibrance.Vysara.Controls.ContentControl { } }";
 
 	// Build and run a view whose root is a `root` holding `body`, where <Root.Resources> is the root's, and evaluate `found`,
 	// the C# expression for what its {StaticResource} found. With fromCode, the view's constructor puts an Ink and a Base in
-	// the view's Resources before InitializeComponent, where the view is an element itself, a Card's puts them in its own, and
-	// setting Palette.Theme on an element puts them in the element's.
+	// the view's Resources before InitializeComponent, where the view is an element itself, a Card's, a Mine's and a Gate's put
+	// them in their own, and setting Palette.Theme on an element puts them in the element's.
 	private static (Diagnostic[] Reported, object? Found) Run(string body, string found, bool fromCode, string root = Derivable)
 	{
 		var (xaml, codeBehind) = View(body, found, fromCode, root);
-		var view = XamlGeneratorHarness.Load(xaml, codeBehind).GetType("Demo.V")!;
+		var view = XamlGeneratorHarness.Load(xaml, codeBehind, UnseenHalf).GetType("Demo.V")!;
 		return ([.. XamlGeneratorHarness.Run(xaml, codeBehind).Diagnostics], view.GetProperty("Found")!.GetValue(Activator.CreateInstance(view)));
 	}
 
@@ -87,6 +91,9 @@ public sealed class LateResourceTests
 					}
 				}
 				public class Card : ContentControl { public Card() => V.Supply(this); }
+				public class Mine : ContentControl { public Mine() => V.Supply(this); public new int FindResource(string ore) => 0; }
+				public partial class Gate { public Gate() => V.Supply(this); public UIElement? Inner { get; set; } public Brush? Paint { get; set; } }
+				public static class Mark { public static object? Last; public static void SetTint(DependencyObject on, object? value) => Last = value; }
 				public class Row { public string Theme => "Dark"; }
 				public static class Palette
 				{
@@ -150,6 +157,7 @@ public sealed class LateResourceTests
 		("inside an element an application's attached property is set on", Sealed, $$"""<Grid local:Palette.Theme="Dark"><StackPanel><Border x:Name="Box" Background="{StaticResource Ink}" /><StackPanel.Resources>{{Ink}}</StackPanel.Resources></StackPanel></Grid>""", "Box.Background"),
 		("the same, with resources", Sealed, $$"""<Grid local:Palette.Theme="Dark"><Grid.Resources>{{Other}}</Grid.Resources><StackPanel><Border x:Name="Box" Background="{StaticResource Ink}" /><StackPanel.Resources>{{Ink}}</StackPanel.Resources></StackPanel></Grid>""", "Box.Background"),
 		("on an element whose style sets an application's attached property", Sealed, $$"""<StackPanel><StackPanel.Resources>{{Themed}}</StackPanel.Resources><Grid x:Name="Box" Style="{StaticResource Themed}" Background="{StaticResource Ink}"><Grid.Resources>{{Ink}}</Grid.Resources></Grid></StackPanel>""", "Box.Background"),
+		("inside a view whose code-behind names no base", Sealed, $$"""<ContentControl><local:Gate x:Name="Own"><local:Gate.Inner><Border Background="{StaticResource Ink}" /></local:Gate.Inner></local:Gate><ContentControl.Resources>{{Ink}}</ContentControl.Resources></ContentControl>""", "((Border)Own.Inner!).Background"),
 		("from a row, on an application's own control around it", Sealed, $$"""<local:Card><ItemsControl x:Name="List">{{InkRow}}</ItemsControl><local:Card.Resources>{{Ink}}</local:Card.Resources></local:Card>""", RowInk),
 	];
 
@@ -190,6 +198,14 @@ public sealed class LateResourceTests
 		("on an element an application's attached property is set on, around it", Sealed, """<Grid local:Palette.Theme="Dark"><StackPanel><Border x:Name="Box" Background="{StaticResource Ink}" /></StackPanel></Grid>""", "Box.Background"),
 		("on an element an application's attached property is set on, by a style with the same key", Sealed, """<Grid x:Name="Box" local:Palette.Theme="Dark"><Grid.Resources><Style x:Key="Base" TargetType="Border" BasedOn="{StaticResource Base}" /></Grid.Resources></Grid>""", "((Style)Box.Resources![\"Base\"]!).BasedOn"),
 		("on an element an application's attached property is set on, from a row", Sealed, $$"""<Grid local:Palette.Theme="Dark"><ItemsControl x:Name="List">{{InkRow}}</ItemsControl></Grid>""", RowInk),
+		("on an application's own control with another FindResource, around it, in a view that is asked too", Derivable, """<local:Mine><Border x:Name="Box" Background="{StaticResource Ink}" /></local:Mine>""", "Box.Background"),
+		("on an application's own control with another FindResource, itself", Sealed, """<local:Mine x:Name="Box" Background="{StaticResource Ink}" />""", "Box.Background"),
+		("on a view whose code-behind names no base, itself", Sealed, """<ContentControl><local:Gate x:Name="Own" Paint="{StaticResource Ink}" /></ContentControl>""", "Own.Paint"),
+		("on a view whose code-behind names no base, around it", Sealed, """<ContentControl><local:Gate x:Name="Own"><local:Gate.Inner><Border Background="{StaticResource Ink}" /></local:Gate.Inner></local:Gate></ContentControl>""", "((Border)Own.Inner!).Background"),
+		("on a view whose code-behind names no base, from a row", Sealed, $$"""<ContentControl><local:Gate><local:Gate.Inner><ItemsControl x:Name="List">{{InkRow}}</ItemsControl></local:Gate.Inner></local:Gate></ContentControl>""", RowInk),
+		("on the view, whose root is one", BaseUnseen, """<local:Gate.Inner><Border Background="{StaticResource Ink}" /></local:Gate.Inner>""", "((Border)Inner!).Background"),
+		("on the view, whose root is one, from a row", BaseUnseen, $$"""<local:Gate.Inner><ItemsControl x:Name="List">{{InkRow}}</ItemsControl></local:Gate.Inner>""", RowInk),
+		("on the view, for an attached property of an object that is no element", Derivable, """<Border><Border.Background><SolidColorBrush local:Mark.Tint="{StaticResource Ink}" /></Border.Background></Border>""", "Mark.Last"),
 		("on an application's own control in a control's template", Sealed, """<ContentControl x:Name="Host"><ContentControl.Template><ControlTemplate><local:Card><Border Background="{StaticResource Ink}" /></local:Card></ControlTemplate></ContentControl.Template></ContentControl>""", "((Border)((Card)Host.Template!.Factory(Host)).Content!).Background"),
 	];
 
@@ -249,6 +265,55 @@ public sealed class LateResourceTests
 		Reported($"<local:Card><local:Card.Resources>{unfit}</local:Card.Resources>{box}</local:Card>", Sealed)
 			.ShouldHaveSingleItem().Id.ShouldBe("VYSARA012");
 	}
+
+	/// <summary>The view's dictionary holds what its C# gave it before what the markup merges into it, so a style merged there
+	/// may not be the base that is found either. In a dictionary C# can't have given anything, it is.</summary>
+	[Test]
+	public void A_merged_base_for_another_type_is_not_reported_where_CSharp_may_have_supplied_one_that_comes_first()
+	{
+		const string merged = """<Root.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary><Style x:Key="Base" TargetType="TextBlock" /></ResourceDictionary></ResourceDictionary.MergedDictionaries></ResourceDictionary></Root.Resources>""";
+		const string box = $"""<Grid x:Name="Box"><Grid.Resources>{Derived}</Grid.Resources></Grid>""";
+
+		var (reported, value) = Run(merged + box, "((Style)Box.Resources![\"Derived\"]!).BasedOn?.TargetType?.Name", fromCode: true);
+		value.ShouldBe("Border");
+		reported.ShouldBeEmpty();
+
+		Reported(merged + box, Sealed).ShouldHaveSingleItem().Id.ShouldBe("VYSARA012");
+	}
+
+	/// <summary>Hot reload builds a view again where it is shown. What it finds then is what it will find when the application
+	/// starts again and the view is built before it is shown: its own resources, and not those of what it is shown in.</summary>
+	[Test]
+	[Arguments("")]
+	[Arguments("<Root.Resources>" + Other + "</Root.Resources>")]
+	public void A_view_built_again_in_a_tree_finds_nothing_in_what_is_above_it(string resources)
+	{
+		var body = $$"""{{resources}}<StackPanel><Border x:Name="Box" Background="{StaticResource Ink}" /><ItemsControl x:Name="List">{{InkRow}}</ItemsControl></StackPanel>""";
+		const string found = $"new object?[] {{ Box.Background, {RowInk} }}";
+		foreach (var fromCode in new[] { false, true })
+		{
+			var (xaml, codeBehind) = View(body, found, fromCode, Derivable);
+			var type = XamlGeneratorHarness.Load(xaml, codeBehind, UnseenHalf).GetType("Demo.V")!;
+			var view = (BinaryVibrance.Vysara.Controls.ContentControl)Activator.CreateInstance(type)!;
+			var first = (object?[])type.GetProperty("Found")!.GetValue(view)!;
+			first.ShouldAllBe(brush => brush != null == fromCode);
+
+			var page = new BinaryVibrance.Vysara.Controls.Border { Resources = new ResourceDictionary(), Child = view };
+			page.Resources.Add("Ink", new SolidColorBrush(HdrColor.FromRgb(0, 0, 255)));
+			type.GetMethod("RebuildComponent")!.Invoke(view, null);
+
+			((object?[])type.GetProperty("Found")!.GetValue(view)!).ShouldBe(first);
+		}
+	}
+
+	/// <summary>A template's factory has names of its own for what it is given, which nothing in the template can take.</summary>
+	[Test]
+	[Arguments("__resources")]
+	[Arguments("__page")]
+	[Arguments("__item")]
+	public void An_element_in_a_template_named_as_what_its_factory_takes_is_VYSARA011(string name) =>
+		Reported($"""<ItemsControl><ItemsControl.ItemTemplate><DataTemplate><Border x:Name="{name}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>""", Derivable)
+			.ShouldHaveSingleItem().Id.ShouldBe("VYSARA011");
 
 	/// <summary>An application's own control may have a Resources of its own that is no dictionary (a game's stock of ore),
 	/// which isn't what a {StaticResource} asks.</summary>

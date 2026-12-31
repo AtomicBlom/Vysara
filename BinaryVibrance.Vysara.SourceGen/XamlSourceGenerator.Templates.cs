@@ -510,7 +510,8 @@ partial class XamlSourceGenerator
 		var scope = new Scope
 		{
 			Body = body,
-			Names = [],
+			// What the factory takes, and the item it casts, have names of their own.
+			Names = ["__tc", "__page", "__resources", "__item", "__data"],
 			IsTemplate = true,
 			IsControlTemplate = isControlTemplate,
 			DataRootExpr = dataRootExpr,
@@ -644,8 +645,8 @@ partial class XamlSourceGenerator
 
 		scope.Emit($"{ownerVar}.Resources ??= new global::BinaryVibrance.Vysara.ResourceDictionary();");
 		var owner = scope.ResourceOwners.Find(o => o.Expr == ownerVar);
-		if (owner is null)
-			scope.ResourceOwners.Add(owner = new ResourceOwner(ownerVar, propEl.Parent!) { Given = scope.FilledByCode.Contains(ownerVar) });
+		if (owner is null) // an object with Resources that is no element, and has no FindResource
+			scope.ResourceOwners.Add(owner = new ResourceOwner(ownerVar, propEl.Parent!) { OwnDictionary = $"{ownerVar}.Resources", Given = scope.FilledByCode.Contains(ownerVar) });
 		owner.Written = true;
 		foreach (var resEl in items)
 		{
@@ -801,19 +802,20 @@ partial class XamlSourceGenerator
 	// for a type that isn't `targetType` or a base of it, whose setters may name properties the elements don't have. Null
 	// where it can be, or where the markup doesn't show which one the lookup finds: this scope has written no resource with the
 	// key, so it is found at run time, if at all, in a dictionary that isn't seen here (above a template, or the
-	// application's), or an element nearer than the one that has it may have been given another by C#.
+	// application's), or C# may have given another to an element nearer than the one that has it, or to that one's own
+	// dictionary, where the markup has it only in one merged into that.
 	private static string? UnfitBase(Gen gen, Scope scope, INamedTypeSymbol targetType, string key)
 	{
 		foreach (var owner in scope.AskedOwners)
 		{
 			// As ResourceDictionary.TryFind looks: the element's own dictionary, then those merged into it, the last first.
 			var held = scope.KeyedResources.Where(r => r.Owner == owner.Expr && r.Key == key).ToList();
-			if ((held.LastOrDefault(r => r.Dictionary == $"{owner.Expr}.Resources") ?? held.LastOrDefault()) is not { } found)
-			{
-				if (owner.Given)
-					return null;
+			var found = held.LastOrDefault(r => r.Dictionary == $"{owner.Expr}.Resources");
+			if (found is null && (owner.Given || scope.FilledByCode.Contains(owner.Expr)))
+				return null;
+			found ??= held.LastOrDefault();
+			if (found is null)
 				continue;
-			}
 			if (found.StyleFor is not { } baseType)
 				return $"'{key}' is no style";
 			return StyledMayHave(gen, targetType, baseType) ? null : $"'{key}' is for {baseType.Name}";
