@@ -29,8 +29,9 @@ namespace BinaryVibrance.Vysara.SourceGen;
 /// element the template builds, attached while that element is in a live tree (<c>DataTemplate.SetBindings</c>).
 /// An event attribute wires <c>el.Event += this.Handler</c>.
 /// <c>{StaticResource key}</c> emits a <c>FindResource("key")</c> lookup through the markup ancestors that declared
-/// resources, and in a <c>DataTemplate</c> or an <c>ItemsPanelTemplate</c> a call of the delegate its factory is given to
-/// reach those above the template; <c>{x:Null}</c> and <c>{x:Static}</c> resolve at compile time.
+/// resources or that C# may have given some (the view, an application's own control), and in a <c>DataTemplate</c> or an
+/// <c>ItemsPanelTemplate</c> a call of the delegate its factory is given to reach those above the template; <c>{x:Null}</c>
+/// and <c>{x:Static}</c> resolve at compile time.
 /// Converters are outside the supported subset and diagnose.
 /// </para>
 /// <para>
@@ -364,12 +365,13 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// Each x:Name'd element's type and the expression that reaches it (a field, a local, or `this` for an unsealed
 		// root): what a storyboard's TargetName resolves to.
 		public Dictionary<string, (INamedTypeSymbol Type, string Expr)> NamedElements { get; } = [];
-		// The markup ancestors (and the current element) whose <X.Resources> are emitted, outermost first: where a
-		// {StaticResource} finds its key. One written after an element or a template isn't there for it, as in WinUI. A control
-		// template starts with the templated control.
+		// The markup ancestors (and the current element) that may have resources by now, outermost first: where a
+		// {StaticResource} finds its key. That is those whose <X.Resources> are emitted, so one written after an element or a
+		// template isn't there for it, as in WinUI, and the elements FilledByCode names, whether or not the markup writes them
+		// any. A control template starts with the templated control.
 		public List<ResourceOwner> ResourceOwners { get; init; } = [];
 		// In a DataTemplate or an ItemsPanelTemplate, the delegate its factory is given to find the resources of the elements
-		// the template is written inside (EmitOuterResources); null where none of them has any, and in the other scopes.
+		// the template is written inside (EmitOuterResources); null where none of them can have any, and in the other scopes.
 		public string? OuterResources { get; init; }
 		// The elements built here whose resources C# may fill before the markup does: the view itself, by its code-behind or its
 		// base class before InitializeComponent, and an application's own control, by its constructor. The markup can't tell
@@ -396,11 +398,14 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public void Emit(string statement) => Body.AppendLine("\t\t" + statement);
 	}
 
-	// An element with resources of its own: the expression that reaches it, its markup, and the keys its dictionary has been
-	// given so far, in the order the markup writes them.
+	// An element that may have resources of its own: the expression that reaches it, its markup, whether its <X.Resources> are
+	// emitted, or being, and the keys they have given its dictionary so far.
 	private sealed record ResourceOwner(string Expr, XElement Markup)
 	{
+		public bool Written { get; set; }
 		public HashSet<string> Added { get; } = [];
+		// The local that holds the dictionary C# gave it, for the templates written before its <X.Resources> (EmitOuterResources).
+		public string? Given { get; set; }
 	}
 
 	// The view's x:Name'd elements and their types, which a path from the view's root may start at (an {x:Bind}'s on the
@@ -687,12 +692,19 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 
 		if (hasName)
 			scope.NamedElements[nameAttr!.Value] = (type, var);
+		var isFrameworkElement = gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(type, frameworkElement);
+		// This element is a resource owner for itself and its subtree only: from here where C# may have filled its dictionary
+		// already, or else from its <X.Resources>.
+		var resourceDepth = scope.ResourceOwners.Count;
 		if (var == "this" || !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, gen.FrameworkElementType?.ContainingAssembly))
+		{
 			scope.FilledByCode.Add(var);
+			if (isFrameworkElement)
+				scope.ResourceOwners.Add(new ResourceOwner(var, el));
+		}
 		RecordElementSource(gen, scope, el, type, var);
 
 		// The element carries its x:Name at run time, as in WinUI, which is what a diagnostics tool addresses it by.
-		var isFrameworkElement = gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(type, frameworkElement);
 		if (hasName && isFrameworkElement)
 			scope.Emit($"{var}.Name = {Quote(nameAttr!.Value)};");
 
@@ -777,10 +789,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 			ReportUnsupportedMarkup(gen, attr, inner);
 		}
 
-		// Child elements flow into the type's content property ([ContentProperty], else the name convention). A
-		// <X.Resources> among them makes this element a resource owner for the rest of its subtree only.
+		// Child elements flow into the type's content property ([ContentProperty], else the name convention).
 		var content = ContainerKind(type);
-		var resourceDepth = scope.ResourceOwners.Count;
 		List<XElement>? stateGroups = null;
 		foreach (var childEl in el.Elements())
 		{

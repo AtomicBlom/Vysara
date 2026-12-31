@@ -406,11 +406,11 @@ partial class XamlSourceGenerator
 
 	// A {StaticResource key} lookup made while the tree is being built. No element is parented until its subtree is done,
 	// so `fromVar`'s own Parent chain does not reach the markup ancestors yet: the lookup asks `fromVar`, then each markup
-	// ancestor whose resources are already emitted, innermost first, and in a DataTemplate or an ItemsPanelTemplate then what
-	// is above the template (EmitOuterResources). Each FindResource also walks that element's runtime Parent chain, which is
-	// how a ControlTemplate reaches the resources above the control it templates. Null for `fromVar` is an object that is no
-	// element (a brush's stop, a TextHighlighter), which has no resources and no parent of its own. A key the markup shows
-	// it can't find is reported at `at`, the attribute that names it.
+	// ancestor that may have resources by now (Scope.ResourceOwners), innermost first, and in a DataTemplate or an
+	// ItemsPanelTemplate then what is above the template (EmitOuterResources). Each FindResource also walks that element's
+	// runtime Parent chain, which is how a ControlTemplate reaches the resources above the control it templates. Null for
+	// `fromVar` is an object that is no element (a brush's stop, a TextHighlighter), which has no resources and no parent of
+	// its own. A key the markup shows it can't find is reported at `at`, the attribute that names it.
 	private static string ResourceLookup(Gen gen, Scope scope, XAttribute at, string? fromVar, string key)
 	{
 		ReportLateResource(gen, scope, at, fromVar, key);
@@ -436,11 +436,11 @@ partial class XamlSourceGenerator
 			return;
 		var fromCode = fromVar is not null && scope.FilledByCode.Contains(fromVar)
 			|| scope.ResourceOwners.Any(owner => scope.FilledByCode.Contains(owner.Expr));
-		// A template asks the dictionaries above it when it builds something, by when they hold all that the markup writes in
-		// them, and whatever C# has added since.
+		// A template asks the dictionaries above it when it builds something, by when each whose <X.Resources> had begun before
+		// the template holds all that the markup writes in it, and whatever C# has added since.
 		for (var outer = scope.Outer; outer is not null; outer = outer.Outer)
 		{
-			if (outer.IsControlTemplate || outer.ResourceOwners.Any(owner => WrittenResources(owner.Markup, key).Any()))
+			if (outer.IsControlTemplate || outer.ResourceOwners.Any(owner => owner.Written && WrittenResources(owner.Markup, key).Any()))
 				return;
 			fromCode |= outer.ResourceOwners.Count > 0;
 		}
@@ -489,21 +489,36 @@ partial class XamlSourceGenerator
 	// a template's {StaticResource}s from where the template is written, not from where what it builds is shown, so each
 	// ancestor is asked for its own dictionary alone: its FindResource would go on up the run-time tree, through the templates
 	// of the controls between. Only the control a ControlTemplate is applied to is asked for what is above it, since that is
-	// where its template finds everything. Null where nothing above has resources.
+	// where its template finds everything. Null where nothing above can have resources.
 	private static string? EmitOuterResources(Gen gen, Scope scope)
 	{
 		var control = scope.IsControlTemplate ? scope.DataRootExpr : null;
-		var owners = scope.ResourceOwners.Select(static owner => owner.Expr).Reverse().Where(owner => owner != control).ToList();
-		if (owners.Count == 0 && control is null)
+		var dictionaries = scope.ResourceOwners.Where(owner => owner.Expr != control).Reverse().Select(Dictionary).ToList();
+		if (dictionaries.Count == 0 && control is null)
 			return scope.OuterResources;
 
 		var beyond = control is not null ? $"{control}.FindResource(__key)"
 			: scope.OuterResources is { } outer ? $"{outer}(__key)"
 			: "null";
-		var found = string.Join(" || ", owners.Select(static (owner, i) => $"{owner}.Resources?.TryFind(__key, out {(i == 0 ? "var " : "")}__value) == true"));
+		var found = string.Join(" || ", dictionaries.Select(static (dictionary, i) => $"{dictionary}?.TryFind(__key, out {(i == 0 ? "var " : "")}__value) == true"));
 		var resources = NewName(gen, "__resources");
 		scope.Emit($"{ResourcesDelegate} {resources} = __key => {(found.Length > 0 ? $"{found} ? __value : " : "")}{beyond};");
 		return resources;
+
+		// Before an owner's <X.Resources>, the dictionary C# has given it, if any, is taken now: asked for later, the owner would
+		// have the one the markup makes it after the template, which isn't there for it. It is read as FrameworkElement's, since
+		// an application's own control may have another property named Resources.
+		string Dictionary(ResourceOwner owner)
+		{
+			if (owner.Written)
+				return $"{owner.Expr}.Resources";
+			if (owner.Given is null)
+			{
+				owner.Given = NewName(gen, "__given");
+				scope.Emit($"var {owner.Given} = ((global::BinaryVibrance.Vysara.FrameworkElement){owner.Expr}).Resources;");
+			}
+			return owner.Given;
+		}
 	}
 
 	private const string ResourcesDelegate = "global::System.Func<string, object?>";

@@ -416,8 +416,8 @@ partial class XamlSourceGenerator
 		var castLocal = dataType is null ? null : $"var __data = ({Fq(dataType)})__item!;";
 		// A template built on the page, or inside a template built there, takes the page as well as the item, so a
 		// {vysara:RootBind} in it starts at the view's root; it always does, so one added later under hot reload changes
-		// no factory's signature. One inside a ControlTemplate has no page to take. One written below any resources takes the
-		// way to them too, whether or not it names one, for the same reason.
+		// no factory's signature. One inside a ControlTemplate has no page to take. One written below anything that may have
+		// resources takes the way to them too, whether or not it names one, for the same reason.
 		var page = scope.PageExpr;
 		var resources = EmitOuterResources(gen, scope);
 		List<string> parameters = [], arguments = [];
@@ -619,8 +619,10 @@ partial class XamlSourceGenerator
 		}
 
 		scope.Emit($"{ownerVar}.Resources ??= new global::BinaryVibrance.Vysara.ResourceDictionary();");
-		var owner = new ResourceOwner(ownerVar, propEl.Parent!);
-		scope.ResourceOwners.Add(owner);
+		var owner = scope.ResourceOwners.Find(o => o.Expr == ownerVar);
+		if (owner is null)
+			scope.ResourceOwners.Add(owner = new ResourceOwner(ownerVar, propEl.Parent!));
+		owner.Written = true;
 		foreach (var resEl in items)
 		{
 			if (resEl.Name.LocalName != "ResourceDictionary.MergedDictionaries")
