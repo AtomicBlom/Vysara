@@ -251,11 +251,28 @@ public sealed class TextTransformerTests
 		var field = FontAtlas.Default.DistanceRangeEm;
 		Softness(0.09f).ShouldBe([0.19f / field, 0.09f / field, 0.09f / field], 1e-4f);
 		Softness(-1f).ShouldBe([0.1f / field, 0f, 0f], 1e-4f);
+		Softness(float.NaN).ShouldBe([0.1f / field, 0f, 0f], 1e-4f);
 		// The outline has moved its edge out, so there is less of the field left for it to fade across
 		Softness(100f).ShouldBe([1f, 1f - 2f * 0.08f / field, 1f], 1e-4f);
 
 		static float[] Softness(float softness) =>
 			[.. Draw(WithEffects(Text("a", Each(new GlyphAppearance { Softness = softness })))).Chunk(4).Select(static quad => quad[0].Custom.Z)];
+	}
+
+	/// <summary><c>TextEffects</c> refuses such a softness, but a run made by hand takes it.</summary>
+	[Test]
+	[Arguments(-0.1f)]
+	[Arguments(float.NaN)]
+	public void A_runs_shadow_that_is_less_than_sharp_is_sharp(float softness)
+	{
+		var brush = new CompositionColorBrush(Blue);
+		var root = new RootVisual { SurfaceSize = new Vector2(Width, Height) };
+		root.Add(new SpriteVisual { Content = new GlyphRunContent("a", FontSize, null) { ShadowBrush = brush, ShadowSoftness = softness } });
+		var compositor = new DrawListCompositor();
+		compositor.Composite(root, new DrawListId(0));
+		var shadow = compositor.LastDraw(new DrawListId(0)).Vertices.ToArray();
+		shadow.Length.ShouldBe(4);
+		shadow.ShouldAllBe(static vertex => vertex.Custom.Z == 0f);
 	}
 
 	/// <summary>A soft glyph is fainter inside its edge and reaches past it, and never as far as the end of its quad.</summary>

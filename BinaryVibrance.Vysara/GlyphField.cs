@@ -34,7 +34,7 @@ internal readonly struct GlyphField
 			bias = MathF.Min(wanted, 0.5f - 0.5f / screenPxRange);
 		}
 		// The edge moved out leaves less of the field for it to fade across
-		var soft = MathF.Max(softness, 0f) + (layer == GlyphLayer.Shadow ? run.ShadowSoftness : 0f);
+		var soft = OrSharp(softness) + (layer == GlyphLayer.Shadow ? OrSharp(run.ShadowSoftness) : 0f);
 		var ramp = MathF.Min(soft / font.DistanceRangeEm, 1f - 2f * MathF.Max(bias, 0f));
 		return new GlyphField
 		{
@@ -43,4 +43,7 @@ internal readonly struct GlyphField
 			IsOutlineClamped = bias < wanted,
 		};
 	}
+
+	// Less than none is none, and so is what isn't a number, which MathF.Max would let through to the shader.
+	private static float OrSharp(float softness) => softness > 0f ? softness : 0f;
 }
