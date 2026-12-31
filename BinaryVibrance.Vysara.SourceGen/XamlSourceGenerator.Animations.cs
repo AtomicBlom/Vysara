@@ -34,6 +34,7 @@ partial class XamlSourceGenerator
 				continue;
 			gen.Report(OutsideSubset, attr, $"'{attr.Name.LocalName}' on a Storyboard", " (set it on each animation the storyboard holds)");
 		}
+		ReportText(gen, sbEl, "a Storyboard holds animations");
 		foreach (var animEl in sbEl.Elements())
 		{
 			if (!IsIgnorable(animEl, animEl.Name.Namespace))
@@ -104,7 +105,8 @@ partial class XamlSourceGenerator
 		var keyFrames = 0;
 		var lastKeyTime = 0.0;
 		var eased = false;
-		foreach (var child in animEl.Elements())
+		ReportText(gen, animEl, hasKeyFrames ? "it holds key frames" : "an animation's values are attributes");
+		foreach (var child in ObjectChildren(animEl))
 		{
 			var local = child.Name.LocalName;
 			if (!hasKeyFrames && local == name + ".EasingFunction")
@@ -116,7 +118,9 @@ partial class XamlSourceGenerator
 			}
 			else if (hasKeyFrames && (local == name + ".KeyFrames" || local.IndexOf('.') < 0))
 			{
-				foreach (var keyEl in local.IndexOf('.') < 0 ? [child] : child.Elements())
+				if (local.IndexOf('.') >= 0)
+					ReportText(gen, child, "it holds key frames");
+				foreach (var keyEl in local.IndexOf('.') < 0 ? [child] : ObjectChildren(child))
 				{
 					keyFrames++;
 					var keyTime = kind == AnimationKind.ObjectKeyFrames
@@ -147,8 +151,7 @@ partial class XamlSourceGenerator
 			if (EmitStateSetter(gen, scope, ownerVar, stateVar, setterEl) is ({ } driven, { } target) && !set.Add(driven))
 				gen.Report(OutsideSubset, target, $"Setting {target.Value.Trim()} with two Setters of one VisualState", " (set it once)");
 		}
-		if (TextContent(settersEl) is not null)
-			gen.Report(BadPropertyElement, settersEl, "VisualState.Setters (it holds Setters, not text)");
+		ReportText(gen, settersEl, "it holds Setters");
 	}
 
 	// The property a setter drives, the object and the path it takes, so two setters that drive the same one compare equal.
@@ -198,6 +201,7 @@ partial class XamlSourceGenerator
 			gen.Report(BadPropertyElement, setterEl, "Setter (a visual state's needs a Target, and a Value as an attribute or a <Setter.Value>)");
 			return (null, null);
 		}
+		ReportText(gen, setterEl, "a Setter's value is its Value, or a <Setter.Value>");
 
 		// Target is the element's x:Name, then the property path from it: Box.Opacity, Box.(Grid.Row),
 		// Box.(Border.Background).(SolidColorBrush.Color).
@@ -255,8 +259,9 @@ partial class XamlSourceGenerator
 			EmitObjectAttribute(gen, scope, keyVar, keyType, attr);
 		}
 
+		ReportText(gen, keyEl, "a key's value is its Value");
 		var eased = false;
-		foreach (var child in keyEl.Elements())
+		foreach (var child in ObjectChildren(keyEl))
 		{
 			if (name == "EasingDoubleKeyFrame" && child.Name.LocalName == "EasingDoubleKeyFrame.EasingFunction")
 			{
@@ -307,7 +312,7 @@ partial class XamlSourceGenerator
 		}
 
 		XElement? valueEl = null;
-		foreach (var child in keyEl.Elements())
+		foreach (var child in ObjectChildren(keyEl))
 		{
 			if (child.Name.LocalName == name + ".Value" && valueEl is null)
 				valueEl = child;
@@ -317,8 +322,12 @@ partial class XamlSourceGenerator
 
 		if ((valueAttr is null) == (valueEl is null))
 			gen.Report(BadPropertyElement, keyEl, $"{name} (needs a Value, as an attribute or a <{name}.Value>)");
-		else if (valueType is not null && ObjectKeyFrameValue(gen, scope, ownerVar, valueAttr, valueEl, valueType, propertyName, propertyField) is { } code)
-			scope.Emit($"{keyVar}.Value = {code};");
+		else
+		{
+			ReportText(gen, keyEl, $"a key's value is its Value, or a <{name}.Value>");
+			if (valueType is not null && ObjectKeyFrameValue(gen, scope, ownerVar, valueAttr, valueEl, valueType, propertyName, propertyField) is { } code)
+				scope.Emit($"{keyVar}.Value = {code};");
+		}
 
 		scope.Emit($"{animVar}.KeyFrames.Add({keyVar});");
 		return keyTime;
@@ -361,6 +370,7 @@ partial class XamlSourceGenerator
 			return;
 		}
 
+		ReportText(gen, propEl, "it holds one easing function");
 		var easeEl = easings[0];
 		var ns = easeEl.Name.Namespace == XNamespace.None ? Ui : easeEl.Name.Namespace;
 		var type = ResolveType(gen.Compilation, ns, easeEl.Name.LocalName);
@@ -371,6 +381,10 @@ partial class XamlSourceGenerator
 			return;
 		}
 
+		const string takes = "an easing function's properties are attributes";
+		foreach (var child in ObjectChildren(easeEl))
+			gen.Report(OutsideSubset, child, $"<{child.Name.LocalName}> in a {easeEl.Name.LocalName}", $" ({takes})");
+		ReportText(gen, easeEl, takes);
 		var assignments = new List<string>();
 		foreach (var attr in easeEl.Attributes())
 		{

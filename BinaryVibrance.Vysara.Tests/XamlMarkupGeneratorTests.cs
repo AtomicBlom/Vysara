@@ -849,7 +849,7 @@ public sealed class XamlMarkupGeneratorTests
 	[Arguments(OnStyle, "x:Load=\"False\"", "VYSARA025", "'x:Load' on <Style>")]
 	[Arguments(OnSetter, "Nope=\"1\"", "VYSARA004", "'Setter' has no settable property 'Nope'")]
 	[Arguments(OnSetter, "Grid.Row=\"1\"", "VYSARA004", "'Setter' has no settable property 'Grid.Row'")]
-	[Arguments(OnSetter, "x:Name=\"Named\"", "VYSARA025", "'x:Name' on <Setter>")]
+	[Arguments(OnSetter, "x:Load=\"False\"", "VYSARA025", "'x:Load' on <Setter>")]
 	[Arguments(OnSetter, "Target=\"Box.Opacity\"", "VYSARA025", "names its property with Property")]
 	[Arguments(OnPropertyElement, "Nope=\"1\"", "VYSARA025", "'Nope' on <Border.Padding>")]
 	[Arguments(OnPropertyElement, "Grid.Row=\"1\"", "VYSARA025", "'Grid.Row' on <Border.Padding>")]
@@ -1006,5 +1006,223 @@ public sealed class XamlMarkupGeneratorTests
 		var xaml = View($$"""<StackPanel.Resources><Style x:Key="T" TargetType="{{baseType}}" /><Style TargetType="{{type}}" BasedOn="{StaticResource T}" /></StackPanel.Resources>""");
 		XamlGeneratorHarness.Run(xaml, "namespace Demo { public partial class V { } public partial class Card { } public class BigCard : Card { } public class BigV : V { } }").DiagnosticIds()
 			.ShouldBe(id is null ? [] : [id]);
+	}
+
+	// --- Text in markup that holds only elements ---
+
+	// A visual state holding `{0}`, and a dictionary merged into another holding it.
+	private const string InAState = "<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\">{0}</VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>";
+	private const string InAMergedDictionary = "<StackPanel.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary>{0}</ResourceDictionary></ResourceDictionary.MergedDictionaries></ResourceDictionary></StackPanel.Resources>";
+
+	/// <summary>The text is on a line of its own, below the tag it is in, and is reported where it is.</summary>
+	[Test]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\">{0}<Setter Property=\"Opacity\" Value=\"1\" /></Style></StackPanel.Resources>", "Style")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\"><Setter Property=\"Opacity\" Value=\"1\">{0}</Setter></Style></StackPanel.Resources>", "Setter")]
+	[Arguments("<StackPanel.Resources>{0}<Style TargetType=\"Border\" /></StackPanel.Resources>", "StackPanel.Resources")]
+	[Arguments("<StackPanel.Resources><ResourceDictionary>{0}</ResourceDictionary></StackPanel.Resources>", "ResourceDictionary")]
+	[Arguments("<StackPanel.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries>{0}</ResourceDictionary.MergedDictionaries></ResourceDictionary></StackPanel.Resources>", "ResourceDictionary.MergedDictionaries")]
+	[Arguments(InAMergedDictionary, "ResourceDictionary")]
+	[Arguments("<Grid><Grid.RowDefinitions><RowDefinition />{0}</Grid.RowDefinitions></Grid>", "Grid.RowDefinitions")]
+	[Arguments("<Grid><Grid.ColumnDefinitions>{0}</Grid.ColumnDefinitions></Grid>", "Grid.ColumnDefinitions")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups>{0}</VisualStateManager.VisualStateGroups></ContentControl>", "VisualStateManager.VisualStateGroups")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\">{0}<VisualState x:Name=\"A\" /></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>", "VisualStateGroup")]
+	[Arguments(InAState, "VisualState")]
+	[Arguments("<Border x:Name=\"Box\"><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\"><VisualState.Setters><Setter Target=\"Box.Opacity\" Value=\"1\">{0}</Setter></VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></Border>", "Setter")]
+	[Arguments("<ContentControl><ContentControl.Template><ControlTemplate>{0}<Border /></ControlTemplate></ContentControl.Template></ContentControl>", "ControlTemplate")]
+	[Arguments("<ItemsControl><ItemsControl.ItemTemplate><DataTemplate><Border />{0}</DataTemplate></ItemsControl.ItemTemplate></ItemsControl>", "DataTemplate")]
+	[Arguments("<ItemsControl><ItemsControl.ItemsPanel><ItemsPanelTemplate>{0}<StackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel></ItemsControl>", "ItemsPanelTemplate")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\"><VisualState.Setters>{0}</VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>", "VisualState.Setters")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualStateGroup.Transitions>{0}</VisualStateGroup.Transitions></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>", "VisualStateGroup.Transitions")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualStateGroup.Transitions><VisualTransition>{0}</VisualTransition></VisualStateGroup.Transitions></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>", "VisualTransition")]
+	[Arguments("<Grid><Grid.RowDefinitions><RowDefinition>{0}</RowDefinition></Grid.RowDefinitions></Grid>", "RowDefinition")]
+	[Arguments("<ContentControl><ContentControl.Template>{0}</ContentControl.Template></ContentControl>", "ContentControl.Template")]
+	[Arguments("<ContentControl><ContentControl.Template><ControlTemplate>{0}</ControlTemplate></ContentControl.Template></ContentControl>", "ControlTemplate")]
+	public void Text_in_markup_that_holds_only_elements_is_VYSARA025_where_it_is(string markup, string holder)
+	{
+		foreach (var text in new[] { "stray\n more", "<![CDATA[stray]]>" })
+		{
+			var diagnostic = Fails(string.Format(markup, $"\n  {text}\n"));
+			diagnostic.Id.ShouldBe("VYSARA025");
+			diagnostic.GetMessage().ShouldStartWith($"Text in <{holder}> is outside the XAML subset (");
+			Line(diagnostic).ShouldBe(BodyLine + 1);
+			var span = diagnostic.Location.SourceSpan;
+			View(string.Format(markup, $"\n  {text}\n")).Substring(span.Start, span.Length).ShouldBe("stray");
+		}
+	}
+
+	/// <summary>A text run starts at the tag before it, so it is reported where the source first says something: a line break
+	/// written as an entity is no new line there.</summary>
+	[Test]
+	[Arguments("<Border>\n\n  stray</Border>", 2, "stray")]
+	[Arguments("<StackPanel><Border />\n  stray\n  more</StackPanel>", 1, "stray")]
+	[Arguments("<Border>\n&#10;&#10;stray</Border>", 1, "&#10;")]
+	public void Text_in_an_element_is_warned_of_where_it_is(string body, int line, string at)
+	{
+		var xaml = View(body);
+		var diagnostic = XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldHaveSingleItem();
+		(diagnostic.Id, diagnostic.Severity).ShouldBe(("VYSARA013", DiagnosticSeverity.Warning));
+		Line(diagnostic).ShouldBe(BodyLine + line);
+		xaml.Substring(diagnostic.Location.SourceSpan.Start).ShouldStartWith(at);
+	}
+
+	/// <summary>Comments, design-time elements and what they hold are no text of the markup around them.</summary>
+	[Test]
+	public void Comments_and_design_time_content_among_elements_are_left_alone() =>
+		Generates("""
+			<StackPanel.Resources>
+			  <!-- colours --> <d:Note>text</d:Note>
+			  <ResourceDictionary d:Nope="1" xmlns:e="urn:e">
+			    <!-- colours --> <d:Note>text</d:Note>
+			    <Style TargetType="Border"> <!-- faint --> <d:Note>text</d:Note> <Setter Property="Opacity" Value="0.5"> <!-- half --> </Setter> </Style>
+			  </ResourceDictionary>
+			</StackPanel.Resources>
+			<Grid><Grid.RowDefinitions> <!-- one --> <d:Note>text</d:Note> <RowDefinition d:Name="Top" /> </Grid.RowDefinitions></Grid>
+			<ContentControl>
+			  <VisualStateManager.VisualStateGroups>
+			    <!-- one --> <d:Note>text</d:Note> <d:VisualStateGroup />
+			    <VisualStateGroup x:Name="G"> <!-- one --> <d:Note>text</d:Note> <VisualState x:Name="A"> <!-- one --> <d:Note>text</d:Note> <Storyboard> <!-- none --> <d:Note>text</d:Note> </Storyboard> </VisualState> </VisualStateGroup>
+			  </VisualStateManager.VisualStateGroups>
+			</ContentControl>
+			""");
+
+	// --- A ResourceDictionary's attributes ---
+
+	[Test]
+	[Arguments("Nope=\"1\"", "VYSARA004", "'ResourceDictionary' has no settable property 'Nope'")]
+	[Arguments("Grid.Row=\"1\"", "VYSARA004", "'ResourceDictionary' has no settable property 'Grid.Row'")]
+	[Arguments("x:Load=\"False\"", "VYSARA025", "'x:Load' on <ResourceDictionary>")]
+	[Arguments("Source=\"Colours.xaml\"", "VYSARA020", "a dictionary loaded from another file")]
+	public void An_attribute_of_a_resource_dictionary_is_an_error_at_its_line(string attribute, string id, string message)
+	{
+		foreach (var markup in new[] { "<StackPanel.Resources><ResourceDictionary\n{0} /></StackPanel.Resources>", InAMergedDictionary.Replace("<ResourceDictionary>{0}", "<ResourceDictionary\n{0}>") })
+		{
+			var diagnostic = Fails(string.Format(markup, attribute));
+			diagnostic.Id.ShouldBe(id);
+			diagnostic.GetMessage().ShouldContain(message);
+			Line(diagnostic).ShouldBe(BodyLine + 1);
+		}
+	}
+
+	// --- Names and keys of what has none ---
+
+	/// <summary>WinUI keeps a field for each named object, and takes a key anywhere and does nothing with it. The view shows the
+	/// same without them, so it still builds, and code that uses such a name doesn't.</summary>
+	[Test]
+	[Arguments("<Grid><Grid.RowDefinitions><RowDefinition\n{0} Height=\"40\" /></Grid.RowDefinitions></Grid>", "RowDefinition")]
+	[Arguments("<Grid><Grid.ColumnDefinitions><ColumnDefinition\n{0} /></Grid.ColumnDefinitions></Grid>", "ColumnDefinition")]
+	[Arguments("<StackPanel.Resources><ResourceDictionary\n{0} /></StackPanel.Resources>", "ResourceDictionary")]
+	[Arguments("<StackPanel.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary\n{0} /></ResourceDictionary.MergedDictionaries></ResourceDictionary></StackPanel.Resources>", "ResourceDictionary")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\"><Setter\n{0} Property=\"Opacity\" Value=\"1\" /></Style></StackPanel.Resources>", "Setter")]
+	[Arguments("<Border x:Name=\"Box\"><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\"><VisualState.Setters><Setter\n{0} Target=\"Box.Opacity\" Value=\"1\" /></VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></Border>", "Setter")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualStateGroup.Transitions><VisualTransition\n{0} /></VisualStateGroup.Transitions></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>", "VisualTransition")]
+	[Arguments("<ContentControl><ContentControl.Template><ControlTemplate\n{0}><Border /></ControlTemplate></ContentControl.Template></ContentControl>", "ControlTemplate")]
+	[Arguments("<ItemsControl><ItemsControl.ItemTemplate><DataTemplate\n{0}><Border /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>", "DataTemplate")]
+	public void An_x_Name_and_an_x_Key_on_markup_no_object_is_kept_for_are_warned_of_at_their_line(string markup, string on)
+	{
+		Warns(string.Format(markup, "x:Name=\"Named\""), $"Ignored x:Name 'Named' on {on}, so there is no field for it");
+		Warns(string.Format(markup, "x:Name=\"Named\" x:FieldModifier=\"public\""), $"Ignored x:Name 'Named' on {on}, so there is no field for it");
+		Warns(string.Format(markup, "x:Key=\"Keyed\""), $"Ignored x:Key 'Keyed' on {on}, so no {{StaticResource}} finds it");
+	}
+
+	[Test]
+	[Arguments("<Border\nx:Key=\"Keyed\" />", "Border")]
+	[Arguments("<Border><TextBlock\nx:Key=\"Keyed\" /></Border>", "TextBlock")]
+	[Arguments("<Border><Border.Background><SolidColorBrush\nx:Key=\"Keyed\" Color=\"Red\" /></Border.Background></Border>", "SolidColorBrush")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\"><Setter Property=\"Background\"><Setter.Value><SolidColorBrush\nx:Key=\"Keyed\" Color=\"Red\" /></Setter.Value></Setter></Style></StackPanel.Resources>", "SolidColorBrush")]
+	[Arguments("<StackPanel.Resources><ControlTemplate x:Key=\"T\"><Border\nx:Key=\"Keyed\" /></ControlTemplate></StackPanel.Resources>", "Border")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"\nx:Key=\"Keyed\" /></VisualStateManager.VisualStateGroups></ContentControl>", "VisualStateGroup")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\"\nx:Key=\"Keyed\" /></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>", "VisualState")]
+	public void An_x_Key_on_what_is_no_resource_is_warned_of_at_its_line(string body, string on) =>
+		Warns(body, $"Ignored x:Key 'Keyed' on {on}, so no {{StaticResource}} finds it");
+
+	[Test]
+	public void An_x_Key_on_the_root_is_warned_of()
+	{
+		var diagnostic = XamlGeneratorHarness.Run(View("").Replace("x:Class=", "x:Key=\"Keyed\" x:Class="), CodeBehind).Diagnostics.ShouldHaveSingleItem();
+		(diagnostic.Id, diagnostic.Severity).ShouldBe(("VYSARA013", DiagnosticSeverity.Warning));
+	}
+
+	/// <summary>WinUI ignores an x:FieldModifier where there is no name to make a field of, on any markup.</summary>
+	[Test]
+	public void An_x_FieldModifier_with_no_x_Name_is_left_alone() =>
+		Generates("""
+			<StackPanel.Resources><ResourceDictionary x:FieldModifier="public"><Style TargetType="Border"><Setter x:FieldModifier="public" Property="Opacity" Value="1" /></Style></ResourceDictionary></StackPanel.Resources>
+			<Grid><Grid.RowDefinitions><RowDefinition x:FieldModifier="public" /></Grid.RowDefinitions></Grid>
+			<Border x:FieldModifier="public" />
+			""");
+
+	/// <summary>The brush has its key in the dictionary it is in, so all there is to say is that nothing takes the brush.</summary>
+	[Test]
+	public void What_a_dictionary_kept_as_a_resource_holds_is_VYSARA006_alone()
+	{
+		var diagnostic = Fails("<StackPanel.Resources><SolidColorBrush x:Key=\"A\" Color=\"Red\" /><ResourceDictionary x:Key=\"D\">\n<SolidColorBrush x:Key=\"B\" Color=\"Red\" /></ResourceDictionary></StackPanel.Resources>");
+		diagnostic.Id.ShouldBe("VYSARA006");
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
+
+	// Generate `body`, whose one diagnostic must be a warning on its second line, starting with `message`, and check that the
+	// emitted code compiles.
+	private static void Warns(string body, string message)
+	{
+		var xaml = View(body);
+		var diagnostic = XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldHaveSingleItem();
+		(diagnostic.Id, diagnostic.Severity).ShouldBe(("VYSARA013", DiagnosticSeverity.Warning));
+		diagnostic.GetMessage().ShouldStartWith(message);
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
+	}
+
+	// --- One key for two resources, one property for two setters, one name for two states ---
+
+	[Test]
+	[Arguments("<StackPanel.Resources><SolidColorBrush x:Key=\"A\" Color=\"Red\" /><SolidColorBrush\nx:Key=\"A\" Color=\"Blue\" /></StackPanel.Resources>", "A second resource with the x:Key 'A'")]
+	[Arguments("<StackPanel.Resources><SolidColorBrush x:Key=\"A\" Color=\"Red\" /><Style TargetType=\"Border\"\nx:Key=\"A\" /></StackPanel.Resources>", "A second resource with the x:Key 'A'")]
+	[Arguments("<StackPanel.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary><Style x:Key=\"A\" TargetType=\"Border\" /><ControlTemplate\nx:Key=\"A\"><Border /></ControlTemplate></ResourceDictionary></ResourceDictionary.MergedDictionaries></ResourceDictionary></StackPanel.Resources>", "A second resource with the x:Key 'A'")]
+	[Arguments("<Border><Border.Resources><Style x:Key=\"A\" TargetType=\"Border\" /></Border.Resources><Border.Resources><Style\nx:Key=\"A\" TargetType=\"Border\" /></Border.Resources></Border>", "A second resource with the x:Key 'A'")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\" />\n<Style TargetType=\"Border\" /></StackPanel.Resources>", "A second Style for Border with no x:Key")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\" />\n<Style TargetType=\"BinaryVibrance.Vysara.Controls.Border\" /></StackPanel.Resources>", "A second Style for Border with no x:Key")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\"><Setter Property=\"Opacity\" Value=\"1\" /><Setter\nProperty=\"Opacity\" Value=\"0\" /></Style></StackPanel.Resources>", "Setting Opacity with two Setters of one Style")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\"><Setter Property=\"Opacity\" Value=\"1\" /><Setter\nProperty=\"UIElement.Opacity\"><Setter.Value>0</Setter.Value></Setter></Style></StackPanel.Resources>", "Setting UIElement.Opacity with two Setters of one Style")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\"><Setter Property=\"Canvas.Left\" Value=\"1\" /><Setter\nProperty=\"Canvas.Left\" Value=\"0\" /></Style></StackPanel.Resources>", "Setting Canvas.Left with two Setters of one Style")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\" /><VisualState\nx:Name=\"A\" /></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>", "A second VisualState named 'A'")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\" /></VisualStateGroup><VisualStateGroup x:Name=\"H\"><VisualState\nx:Name=\"A\" /></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>", "A second VisualState named 'A'")]
+	public void What_would_replace_or_hide_another_of_its_name_is_VYSARA025_at_the_second(string body, string message)
+	{
+		var diagnostic = Fails(body);
+		diagnostic.Id.ShouldBe("VYSARA025");
+		diagnostic.GetMessage().ShouldStartWith(message);
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
+
+	/// <summary>WinUI keys a style by its x:Name, which is an error of its own here, so neither it nor the style after it is a
+	/// second style with no key.</summary>
+	[Test]
+	[Arguments("<Style TargetType=\"Border\" />")]
+	[Arguments("<Style TargetType=\"Border\" /><Style x:Key=\"B\" TargetType=\"Border\" />")]
+	public void A_style_with_an_x_Name_is_no_second_style_with_no_key(string others)
+	{
+		foreach (var body in new[] { "<Style x:Name=\"A\" TargetType=\"Border\" />" + others, others + "<Style x:Name=\"A\" TargetType=\"Border\" />" })
+			Fails($"<StackPanel.Resources>{body}</StackPanel.Resources>").GetMessage().ShouldStartWith("'x:Name' on <Style>");
+	}
+
+	/// <summary>A dictionary overrides those merged into it and those above it, a style's setter its base's, and each control has
+	/// states of its own.</summary>
+	[Test]
+	public void The_same_key_property_or_state_in_two_places_is_no_mistake()
+	{
+		const string resources = "<SolidColorBrush x:Key=\"A\" x:Name=\"Ink{0}\" Color=\"Red\" /><Style TargetType=\"Border\" /><Style TargetType=\"Button\" /><ControlTemplate x:Key=\"Border\"><Border /></ControlTemplate>";
+		const string states = "<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\" /><VisualState x:Name=\"a\" /><VisualState /><VisualState /></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>";
+		Generates($$"""
+			<StackPanel.Resources><ResourceDictionary>
+			  <ResourceDictionary.MergedDictionaries><ResourceDictionary>{{string.Format(resources, 1)}}</ResourceDictionary><ResourceDictionary>{{string.Format(resources, 2)}}</ResourceDictionary></ResourceDictionary.MergedDictionaries>
+			  {{string.Format(resources, 3)}}
+			</ResourceDictionary></StackPanel.Resources>
+			<Border><Border.Resources>{{string.Format(resources, 4)}}</Border.Resources></Border>
+			<Border><Border.Resources>{{string.Format(resources, 5)}}
+			  <Style x:Key="Base" TargetType="Border"><Setter Property="Opacity" Value="1" /><Setter Property="Width" Value="1" /></Style>
+			  <Style x:Key="Derived" TargetType="Border" BasedOn="{StaticResource Base}"><Setter Property="Opacity" Value="0" /></Style>
+			</Border.Resources></Border>
+			{{states}}{{states}}
+			""");
 	}
 }
