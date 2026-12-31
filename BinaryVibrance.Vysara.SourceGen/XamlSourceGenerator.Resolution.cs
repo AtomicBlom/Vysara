@@ -793,9 +793,9 @@ partial class XamlSourceGenerator
 
 	// Report each attribute of `el` that isn't one of `taken`, where `el` is markup the generator reads rather than an object
 	// it builds: a Style, a style's Setter, a ResourceDictionary, a property element. An x: directive there means nothing
-	// either, and is an error but for those ignored with a warning, as an attribute in a foreign namespace is: x:Uid, and an
-	// x:Key or an x:Name (with its x:FieldModifier) on a Setter or a ResourceDictionary (IsDirective). WinUI takes no name on
-	// a property element, and takes a Style's for its key. `takes` tells the reader what `el` does take.
+	// either, and is an error but for those that IsDirective ignores, as an attribute in a foreign namespace is: x:Uid, and
+	// an x:Key, an x:Name or an x:FieldModifier on a Setter or a ResourceDictionary. WinUI takes no name on a property
+	// element, and takes a Style's for its key. `takes` tells the reader what `el` does take.
 	private static void ReportOtherAttributes(Gen gen, XElement el, string takes, params XName[] taken)
 	{
 		var mayBeNamed = el.Name.LocalName is "Setter" or "ResourceDictionary";
@@ -805,7 +805,7 @@ partial class XamlSourceGenerator
 			var local = attr.Name.LocalName;
 			if (attr.IsNamespaceDeclaration || IsIgnorable(el, ns) || taken.Contains(attr.Name))
 				continue;
-			if (ns == X && (local == "Uid" || mayBeNamed && (local is "Name" or "Key" || local == "FieldModifier" && el.Attribute(X + "Name") is not null)))
+			if (ns == X && (local == "Uid" || mayBeNamed && local is "Name" or "Key" or "FieldModifier"))
 				IsDirective(gen, el, attr);
 			else if (ns != X && ns != XNamespace.None && ns != ExtensionNs && !local.Contains('.'))
 				gen.Report(IgnoredContent, attr, $"attribute '{local}' in XML namespace '{ns.NamespaceName}'");
@@ -831,11 +831,13 @@ partial class XamlSourceGenerator
 	}
 
 	// Report the text in `el`, where `el` holds only elements, or nothing: WinUI's XAML compiler refuses text there too. `takes`
-	// tells the reader what it does take.
-	private static void ReportText(Gen gen, XElement el, string takes)
+	// tells the reader what it does take. Whether there was any is the result.
+	private static bool ReportText(Gen gen, XElement el, string takes)
 	{
-		if (el.Nodes().OfType<XText>().FirstOrDefault(static t => !string.IsNullOrWhiteSpace(t.Value)) is { } text)
-			gen.Report(OutsideSubset, text, $"Text in <{el.Name.LocalName}>", $" ({takes})");
+		if (el.Nodes().OfType<XText>().FirstOrDefault(static t => !string.IsNullOrWhiteSpace(t.Value)) is not { } text)
+			return false;
+		gen.Report(OutsideSubset, text, $"Text in <{el.Name.LocalName}>", $" ({takes})");
+		return true;
 	}
 
 	// Note in `given`, which holds what an object's markup has set so far, that `at` sets `property`: a property of the
@@ -894,10 +896,14 @@ partial class XamlSourceGenerator
 			return MakeDiagnostic(descriptor, path, text, 1, 1, args);
 		var (line, col) = (li.LineNumber, li.LinePosition);
 		// A text run starts straight after the tag before it, white space included, which may be lines above what it says.
-		if (node is XText run)
+		// The source is what is read past, since a line break written as &#10; is no new line there.
+		if (node is XText)
 		{
-			foreach (var c in run.Value.TakeWhile(char.IsWhiteSpace))
-				(line, col) = c == '\n' ? (line + 1, 1) : (line, col + 1);
+			var at = text.Lines[line - 1].Start + col - 1;
+			while (at < text.Length && char.IsWhiteSpace(text[at]))
+				at++;
+			var said = text.Lines.GetLinePosition(at);
+			(line, col) = (said.Line + 1, said.Character + 1);
 		}
 		return MakeDiagnostic(descriptor, path, text, line, col, NodeLength(node), args);
 	}

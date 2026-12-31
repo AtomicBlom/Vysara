@@ -236,11 +236,7 @@ partial class XamlSourceGenerator
 			gen.Report(BadPropertyElement, child, $"{propEl.Name.LocalName} holding a {child.Name.LocalName} (it takes one {kind})");
 			reported = true;
 		}
-		if (TextContent(propEl) is not null)
-		{
-			gen.Report(BadPropertyElement, propEl, $"{propEl.Name.LocalName} (it takes one {kind}, not text)");
-			reported = true;
-		}
+		reported |= ReportText(gen, propEl, $"it takes one {kind}");
 		if (found is null && !reported)
 			gen.Report(BadPropertyElement, propEl, $"{propEl.Name.LocalName} (it takes one {kind})");
 		return found;
@@ -269,7 +265,7 @@ partial class XamlSourceGenerator
 		ReportText(gen, propEl, "it holds VisualStateGroups");
 		// GoToState goes to the first state with a name, so a later one of that name would never be entered.
 		var reachable = new HashSet<string>(StringComparer.Ordinal);
-		foreach (var groupEl in propEl.Elements())
+		foreach (var groupEl in ObjectChildren(propEl))
 		{
 			if (groupEl.Name.LocalName != "VisualStateGroup") { gen.Report(BadPropertyElement, groupEl, groupEl.Name.LocalName); continue; }
 			var groupVar = NewName(gen, "__vsgrp");
@@ -340,8 +336,7 @@ partial class XamlSourceGenerator
 	private static void EmitVisualTransitions(Gen gen, Scope scope, string ownerVar, string groupVar, string groupName,
 		HashSet<string> stateNames, XElement transitionsEl)
 	{
-		if (TextContent(transitionsEl) is not null)
-			gen.Report(BadPropertyElement, transitionsEl, "VisualStateGroup.Transitions (it holds VisualTransitions, not text)");
+		ReportText(gen, transitionsEl, "it holds VisualTransitions");
 		var transitionType = gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.Animation.VisualTransition")!;
 		foreach (var transitionEl in ObjectChildren(transitionsEl))
 		{
@@ -391,8 +386,7 @@ partial class XamlSourceGenerator
 					gen.Report(OutsideSubset, child, $"<{local}> in a VisualTransition",
 						" (a transition holds one Storyboard and one VisualTransition.GeneratedEasingFunction)");
 			}
-			if (TextContent(transitionEl) is not null)
-				gen.Report(BadPropertyElement, transitionEl, "VisualTransition (it holds a Storyboard, not text)");
+			ReportText(gen, transitionEl, "a transition holds one Storyboard and one VisualTransition.GeneratedEasingFunction");
 			if (sbEl is not null)
 				scope.Emit($"{transitionVar}.Storyboard = {EmitStoryboard(gen, scope, ownerVar, sbEl)};");
 			scope.Emit($"{groupVar}.Transitions.Add({transitionVar});");
@@ -501,7 +495,13 @@ partial class XamlSourceGenerator
 		ReportTemplateMarkup(gen, templateEl, isControlTemplate, isResource);
 		var roots = TemplateRoots(templateEl);
 		var rootChild = roots.FirstOrDefault();
-		if (rootChild is null) { gen.Report(BadPropertyElement, templateEl, templateEl.Name.LocalName); return null; }
+		if (rootChild is null)
+		{
+			// Text in place of the root is reported already.
+			if (TextContent(templateEl) is null)
+				gen.Report(BadPropertyElement, templateEl, templateEl.Name.LocalName);
+			return null;
+		}
 		for (var i = 1; i < roots.Count; i++)
 			gen.Report(OutsideSubset, roots[i], $"A second root, {roots[i].Name.LocalName}, in a {templateEl.Name.LocalName}", " (a template builds one element; wrap them in a panel)");
 
@@ -687,10 +687,12 @@ partial class XamlSourceGenerator
 	private static void EmitResourceEntry(Gen gen, Scope scope, string ownerVar, string dictionaryExpr, XElement resEl)
 	{
 		var keyAttr = resEl.Attribute(X + "Key");
-		// A style with a TargetType and no key is that type's implicit style, as in WinUI
+		// A style with a TargetType and no key is that type's implicit style, as in WinUI. An x:Name is a style's key there, so
+		// one with a name, which EmitStyle reports, is no second implicit style.
 		if (keyAttr is null && resEl.Name.LocalName == "Style")
 		{
-			if (ResolveTypeName(gen, resEl, resEl.Attribute("TargetType")?.Value) is { } styled && !scope.ResourceKeys.Add((dictionaryExpr, null, Fq(styled))))
+			if (resEl.Attribute(X + "Name") is null && ResolveTypeName(gen, resEl, resEl.Attribute("TargetType")?.Value) is { } styled
+				&& !scope.ResourceKeys.Add((dictionaryExpr, null, Fq(styled))))
 				gen.Report(OutsideSubset, resEl, $"A second Style for {styled.Name} with no x:Key in one ResourceDictionary", " (each is keyed by its TargetType)");
 			if (EmitStyle(gen, scope, ownerVar, resEl) is { } implicitStyle)
 				scope.Emit($"{dictionaryExpr}.Add({implicitStyle});");
@@ -939,8 +941,7 @@ partial class XamlSourceGenerator
 					gen.Report(OutsideSubset, child, $"<{child.Name.LocalName}> in a {definition}", child.Name.LocalName == sizeElementName
 						? $" (its {sizeName} is given already)" : $" (a {definition} takes its {sizeName} alone)");
 			}
-			if (TextContent(def) is not null)
-				gen.Report(OutsideSubset, def, $"Text in a {definition}", $" (write its {sizeName} as an attribute)");
+			ReportText(gen, def, $"write its {sizeName} as an attribute");
 
 			string? code;
 			if (size is not null)

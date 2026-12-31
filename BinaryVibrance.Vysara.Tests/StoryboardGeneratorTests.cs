@@ -472,6 +472,20 @@ public sealed class StoryboardGeneratorTests
 		xaml.Split('\n')[diagnostic.Location.GetLineSpan().StartLinePosition.Line].ShouldStartWith(content.Split('\n')[1]);
 	}
 
+	/// <summary>Comments and design-time elements among them are skipped, as WinUI skips them.</summary>
+	[Test]
+	[Arguments(InADoubleAnimation, "{0}<DoubleAnimation.EasingFunction>{0}<SineEase>{0}</SineEase></DoubleAnimation.EasingFunction>")]
+	[Arguments(InDoubleKeyFrames, "{0}<EasingDoubleKeyFrame KeyTime=\"0:0:1\" Value=\"1\">{0}</EasingDoubleKeyFrame>")]
+	[Arguments(InDoubleKeyFrames, "<DoubleAnimationUsingKeyFrames.KeyFrames>{0}<LinearDoubleKeyFrame KeyTime=\"0:0:1\" Value=\"1\" /></DoubleAnimationUsingKeyFrames.KeyFrames>")]
+	[Arguments(InObjectKeyFrames, "{0}<DiscreteObjectKeyFrame KeyTime=\"0\" Value=\"Collapsed\">{0}</DiscreteObjectKeyFrame>")]
+	public void Comments_and_design_time_elements_in_a_storyboard_are_left_alone(string animation, string content)
+	{
+		const string ignored = "<!-- note --> <d:Note xmlns:d=\"urn:design\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" mc:Ignorable=\"d\">text</d:Note> ";
+		var xaml = View(string.Format(animation, string.Format(content, ignored)));
+		XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldBeEmpty();
+		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
+	}
+
 	/// <summary>WinUI makes a field for each named one and takes a key without a use for it; the state plays the same without
 	/// either.</summary>
 	[Test]

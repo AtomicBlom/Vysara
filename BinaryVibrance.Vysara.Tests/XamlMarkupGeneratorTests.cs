@@ -1031,6 +1031,12 @@ public sealed class XamlMarkupGeneratorTests
 	[Arguments("<ContentControl><ContentControl.Template><ControlTemplate>{0}<Border /></ControlTemplate></ContentControl.Template></ContentControl>", "ControlTemplate")]
 	[Arguments("<ItemsControl><ItemsControl.ItemTemplate><DataTemplate><Border />{0}</DataTemplate></ItemsControl.ItemTemplate></ItemsControl>", "DataTemplate")]
 	[Arguments("<ItemsControl><ItemsControl.ItemsPanel><ItemsPanelTemplate>{0}<StackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel></ItemsControl>", "ItemsPanelTemplate")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\"><VisualState.Setters>{0}</VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>", "VisualState.Setters")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualStateGroup.Transitions>{0}</VisualStateGroup.Transitions></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>", "VisualStateGroup.Transitions")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualStateGroup.Transitions><VisualTransition>{0}</VisualTransition></VisualStateGroup.Transitions></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>", "VisualTransition")]
+	[Arguments("<Grid><Grid.RowDefinitions><RowDefinition>{0}</RowDefinition></Grid.RowDefinitions></Grid>", "RowDefinition")]
+	[Arguments("<ContentControl><ContentControl.Template>{0}</ContentControl.Template></ContentControl>", "ContentControl.Template")]
+	[Arguments("<ContentControl><ContentControl.Template><ControlTemplate>{0}</ControlTemplate></ContentControl.Template></ContentControl>", "ControlTemplate")]
 	public void Text_in_markup_that_holds_only_elements_is_VYSARA025_where_it_is(string markup, string holder)
 	{
 		foreach (var text in new[] { "stray\n more", "<![CDATA[stray]]>" })
@@ -1042,6 +1048,21 @@ public sealed class XamlMarkupGeneratorTests
 			var span = diagnostic.Location.SourceSpan;
 			View(string.Format(markup, $"\n  {text}\n")).Substring(span.Start, span.Length).ShouldBe("stray");
 		}
+	}
+
+	/// <summary>A text run starts at the tag before it, so it is reported where the source first says something: a line break
+	/// written as an entity is no new line there.</summary>
+	[Test]
+	[Arguments("<Border>\n\n  stray</Border>", 2, "stray")]
+	[Arguments("<StackPanel><Border />\n  stray\n  more</StackPanel>", 1, "stray")]
+	[Arguments("<Border>\n&#10;&#10;stray</Border>", 1, "&#10;")]
+	public void Text_in_an_element_is_warned_of_where_it_is(string body, int line, string at)
+	{
+		var xaml = View(body);
+		var diagnostic = XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldHaveSingleItem();
+		(diagnostic.Id, diagnostic.Severity).ShouldBe(("VYSARA013", DiagnosticSeverity.Warning));
+		Line(diagnostic).ShouldBe(BodyLine + line);
+		xaml.Substring(diagnostic.Location.SourceSpan.Start).ShouldStartWith(at);
 	}
 
 	/// <summary>Comments, design-time elements and what they hold are no text of the markup around them.</summary>
@@ -1058,7 +1079,8 @@ public sealed class XamlMarkupGeneratorTests
 			<Grid><Grid.RowDefinitions> <!-- one --> <d:Note>text</d:Note> <RowDefinition d:Name="Top" /> </Grid.RowDefinitions></Grid>
 			<ContentControl>
 			  <VisualStateManager.VisualStateGroups>
-			    <!-- one --> <VisualStateGroup x:Name="G"> <!-- one --> <VisualState x:Name="A"> <!-- one --> <Storyboard> <!-- none --> <d:Note>text</d:Note> </Storyboard> </VisualState> </VisualStateGroup>
+			    <!-- one --> <d:Note>text</d:Note> <d:VisualStateGroup />
+			    <VisualStateGroup x:Name="G"> <!-- one --> <d:Note>text</d:Note> <VisualState x:Name="A"> <!-- one --> <d:Note>text</d:Note> <Storyboard> <!-- none --> <d:Note>text</d:Note> </Storyboard> </VisualState> </VisualStateGroup>
 			  </VisualStateManager.VisualStateGroups>
 			</ContentControl>
 			""");
@@ -1120,6 +1142,24 @@ public sealed class XamlMarkupGeneratorTests
 		(diagnostic.Id, diagnostic.Severity).ShouldBe(("VYSARA013", DiagnosticSeverity.Warning));
 	}
 
+	/// <summary>WinUI ignores an x:FieldModifier where there is no name to make a field of, on any markup.</summary>
+	[Test]
+	public void An_x_FieldModifier_with_no_x_Name_is_left_alone() =>
+		Generates("""
+			<StackPanel.Resources><ResourceDictionary x:FieldModifier="public"><Style TargetType="Border"><Setter x:FieldModifier="public" Property="Opacity" Value="1" /></Style></ResourceDictionary></StackPanel.Resources>
+			<Grid><Grid.RowDefinitions><RowDefinition x:FieldModifier="public" /></Grid.RowDefinitions></Grid>
+			<Border x:FieldModifier="public" />
+			""");
+
+	/// <summary>The brush has its key in the dictionary it is in, so all there is to say is that nothing takes the brush.</summary>
+	[Test]
+	public void What_a_dictionary_kept_as_a_resource_holds_is_VYSARA006_alone()
+	{
+		var diagnostic = Fails("<StackPanel.Resources><SolidColorBrush x:Key=\"A\" Color=\"Red\" /><ResourceDictionary x:Key=\"D\">\n<SolidColorBrush x:Key=\"B\" Color=\"Red\" /></ResourceDictionary></StackPanel.Resources>");
+		diagnostic.Id.ShouldBe("VYSARA006");
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
+
 	// Generate `body`, whose one diagnostic must be a warning on its second line, starting with `message`, and check that the
 	// emitted code compiles.
 	private static void Warns(string body, string message)
@@ -1152,6 +1192,17 @@ public sealed class XamlMarkupGeneratorTests
 		diagnostic.Id.ShouldBe("VYSARA025");
 		diagnostic.GetMessage().ShouldStartWith(message);
 		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
+
+	/// <summary>WinUI keys a style by its x:Name, which is an error of its own here, so neither it nor the style after it is a
+	/// second style with no key.</summary>
+	[Test]
+	[Arguments("<Style TargetType=\"Border\" />")]
+	[Arguments("<Style TargetType=\"Border\" /><Style x:Key=\"B\" TargetType=\"Border\" />")]
+	public void A_style_with_an_x_Name_is_no_second_style_with_no_key(string others)
+	{
+		foreach (var body in new[] { "<Style x:Name=\"A\" TargetType=\"Border\" />" + others, others + "<Style x:Name=\"A\" TargetType=\"Border\" />" })
+			Fails($"<StackPanel.Resources>{body}</StackPanel.Resources>").GetMessage().ShouldStartWith("'x:Name' on <Style>");
 	}
 
 	/// <summary>A dictionary overrides those merged into it and those above it, a style's setter its base's, and each control has

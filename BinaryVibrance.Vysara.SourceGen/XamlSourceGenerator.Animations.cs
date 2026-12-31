@@ -106,7 +106,7 @@ partial class XamlSourceGenerator
 		var lastKeyTime = 0.0;
 		var eased = false;
 		ReportText(gen, animEl, hasKeyFrames ? "it holds key frames" : "an animation's values are attributes");
-		foreach (var child in animEl.Elements())
+		foreach (var child in ObjectChildren(animEl))
 		{
 			var local = child.Name.LocalName;
 			if (!hasKeyFrames && local == name + ".EasingFunction")
@@ -120,7 +120,7 @@ partial class XamlSourceGenerator
 			{
 				if (local.IndexOf('.') >= 0)
 					ReportText(gen, child, "it holds key frames");
-				foreach (var keyEl in local.IndexOf('.') < 0 ? [child] : child.Elements())
+				foreach (var keyEl in local.IndexOf('.') < 0 ? [child] : ObjectChildren(child))
 				{
 					keyFrames++;
 					var keyTime = kind == AnimationKind.ObjectKeyFrames
@@ -151,8 +151,7 @@ partial class XamlSourceGenerator
 			if (EmitStateSetter(gen, scope, ownerVar, stateVar, setterEl) is ({ } driven, { } target) && !set.Add(driven))
 				gen.Report(OutsideSubset, target, $"Setting {target.Value.Trim()} with two Setters of one VisualState", " (set it once)");
 		}
-		if (TextContent(settersEl) is not null)
-			gen.Report(BadPropertyElement, settersEl, "VisualState.Setters (it holds Setters, not text)");
+		ReportText(gen, settersEl, "it holds Setters");
 	}
 
 	// The property a setter drives, the object and the path it takes, so two setters that drive the same one compare equal.
@@ -262,7 +261,7 @@ partial class XamlSourceGenerator
 
 		ReportText(gen, keyEl, "a key's value is its Value");
 		var eased = false;
-		foreach (var child in keyEl.Elements())
+		foreach (var child in ObjectChildren(keyEl))
 		{
 			if (name == "EasingDoubleKeyFrame" && child.Name.LocalName == "EasingDoubleKeyFrame.EasingFunction")
 			{
@@ -313,7 +312,7 @@ partial class XamlSourceGenerator
 		}
 
 		XElement? valueEl = null;
-		foreach (var child in keyEl.Elements())
+		foreach (var child in ObjectChildren(keyEl))
 		{
 			if (child.Name.LocalName == name + ".Value" && valueEl is null)
 				valueEl = child;

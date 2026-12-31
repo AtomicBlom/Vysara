@@ -803,23 +803,25 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 				HandlePropertyElement(gen, scope, var, type, given, childEl);
 				continue;
 			}
-			// A child the content property can't take is reported here, not left to a C# error in generated code.
-			if (content is { } expected && ReportWrongChild(gen, type, expected, childEl))
-				continue;
-			if (content is { } filled && FindAnyProperty(type, filled.Name) is { } contentProperty)
+			// Where nothing takes a child, that is the mistake, and not what the child holds (the x:Key of a brush in a
+			// ResourceDictionary that is a resource itself).
+			if (content is not { } target)
 			{
-				if (filled.IsCollection)
+				gen.Report(NoContentModel, childEl, typeName, childEl.Name.LocalName);
+				continue;
+			}
+			// A child the content property can't take is reported here, not left to a C# error in generated code.
+			if (ReportWrongChild(gen, type, target, childEl))
+				continue;
+			if (FindAnyProperty(type, target.Name) is { } contentProperty)
+			{
+				if (target.IsCollection)
 					given.Add(contentProperty);
 				else
 					ReportIfGiven(gen, given, childEl, type, contentProperty);
 			}
-			var childVar = EmitElement(gen, scope, childEl);
-			if (childVar is null)
-				continue;
-			if (content is { } target)
+			if (EmitElement(gen, scope, childEl) is { } childVar)
 				scope.Emit(target.IsCollection ? $"{var}.{target.Name}.Add({childVar});" : $"{var}.{target.Name} = {childVar};");
-			else
-				gen.Report(NoContentModel, childEl, typeName, childEl.Name.LocalName);
 		}
 		// The visual states come after the children, so their storyboards can name the parts declared below them: WinUI
 		// markup puts a template root's states before its content.
