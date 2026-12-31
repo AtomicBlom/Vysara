@@ -527,7 +527,7 @@ partial class XamlSourceGenerator
 
 	// Whether ResolveType finds types in `ns`; an XML namespace that it finds none in is foreign.
 	private static bool HasTypes(XNamespace ns) =>
-		ns == Ui || ns == ExtensionNs || ns.NamespaceName.StartsWith(UsingScheme, StringComparison.Ordinal);
+		ns == Ui || ns == XNamespace.None || ns == ExtensionNs || ns.NamespaceName.StartsWith(UsingScheme, StringComparison.Ordinal);
 
 	// Whether markup in `ns` is ignorable where `context` sits: the markup-compatibility namespace itself, or one whose
 	// prefix an mc:Ignorable on `context` or an ancestor lists (typically the d: design-time namespace).
