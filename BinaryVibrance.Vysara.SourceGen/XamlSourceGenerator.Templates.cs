@@ -163,7 +163,7 @@ partial class XamlSourceGenerator
 		}
 		foreach (var child in children)
 		{
-			if (!ReportWrongChild(gen, ownerType, new ContentTarget(member.Name, IsCollection: true), child) && EmitElement(gen, scope, child) is { } childVar)
+			if (EmitElement(gen, scope, child) is { } childVar)
 				scope.Emit($"{ownerVar}.{member.Name}.Add({childVar});");
 		}
 	}

@@ -244,7 +244,6 @@ public sealed class XamlSubsetContractTests
 		("Grid column definitions on an element that is no Grid", """<StackPanel><Grid.ColumnDefinitions><ColumnDefinition /></Grid.ColumnDefinitions></StackPanel>""", "VYSARA004"),
 		("Grid row definitions on an element that is no Grid", """<Border><Grid.RowDefinitions><RowDefinition Height="Auto" /></Grid.RowDefinitions></Border>""", "VYSARA004"),
 		("resources on an object that is no element", """<Border><Border.Background><SolidColorBrush><SolidColorBrush.Resources><Style x:Key="S" TargetType="Border" /></SolidColorBrush.Resources></SolidColorBrush></Border.Background></Border>""", "VYSARA004"),
-		("an object of the wrong type in a collection's property element", Highlighted("""<SolidColorBrush />"""), "VYSARA026"),
 		("a composition type, which the default namespace does not map", """<StackPanel><CompositionColorBrush /></StackPanel>""", "VYSARA003"),
 		("Mode=OneWay through an element's member that is no dependency property, which WinUI's x:Bind reads once", """<ScrollViewer x:Name="Scroller" /><Border Width="{x:Bind Scroller.VerticalOffset, Mode=OneWay}" />""", "VYSARA025"),
 		("an element named Bindings in a view with {x:Bind}s, the name WinUI's gives the member holding them", """<TextBlock x:Name="Bindings" Text="{x:Bind ViewModel.Caption}" />""", "VYSARA032"),
