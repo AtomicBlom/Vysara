@@ -278,13 +278,21 @@ public sealed class XamlMarkupGeneratorTests
 	}
 
 	/// <summary>A property element for a property its object doesn't have, one with a grammar of its own included, names the
-	/// object and not the type that has the property.</summary>
+	/// object and not the type that has the property; one named through a type that doesn't have it either, a base of the
+	/// object's own included, names that type.</summary>
 	[Test]
 	[Arguments("<StackPanel>\n<Grid.ColumnDefinitions><ColumnDefinition /></Grid.ColumnDefinitions>\n</StackPanel>", "'BinaryVibrance.Vysara.Controls.StackPanel' has no settable property 'Grid.ColumnDefinitions'")]
 	[Arguments("<StackPanel>\n<Grid.RowDefinitions><RowDefinition /></Grid.RowDefinitions>\n</StackPanel>", "'BinaryVibrance.Vysara.Controls.StackPanel' has no settable property 'Grid.RowDefinitions'")]
 	[Arguments("<Border><Border.Background><SolidColorBrush>\n<SolidColorBrush.Resources><Style x:Key=\"S\" TargetType=\"Border\" /></SolidColorBrush.Resources>\n</SolidColorBrush></Border.Background></Border>", "'BinaryVibrance.Vysara.Media.SolidColorBrush' has no settable property 'Resources'")]
 	[Arguments("<Border><Border.Background><SolidColorBrush>\n<Border.Resources />\n</SolidColorBrush></Border.Background></Border>", "'BinaryVibrance.Vysara.Media.SolidColorBrush' has no settable property 'Border.Resources'")]
 	[Arguments("<Border>\n<Button.Background>Red</Button.Background>\n</Border>", "'BinaryVibrance.Vysara.Controls.Border' has no settable property 'Button.Background'")]
+	[Arguments("<Border>\n<Grid.Resources />\n</Border>", "'BinaryVibrance.Vysara.Controls.Border' has no settable property 'Grid.Resources'")]
+	[Arguments("<Button>\n<Slider.Template><ControlTemplate><Border /></ControlTemplate></Slider.Template>\n</Button>", "'BinaryVibrance.Vysara.Controls.Button' has no settable property 'Slider.Template'")]
+	[Arguments("<ItemsControl>\n<ListView.ItemTemplate><DataTemplate><TextBlock /></DataTemplate></ListView.ItemTemplate>\n</ItemsControl>", "'BinaryVibrance.Vysara.Controls.ItemsControl' has no settable property 'ListView.ItemTemplate'")]
+	[Arguments("<ItemsControl>\n<ListView.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ListView.ItemsPanel>\n</ItemsControl>", "'BinaryVibrance.Vysara.Controls.ItemsControl' has no settable property 'ListView.ItemsPanel'")]
+	[Arguments("<ContentPresenter>\n<ContentControl.ContentTemplate><DataTemplate><TextBlock /></DataTemplate></ContentControl.ContentTemplate>\n</ContentPresenter>", "'BinaryVibrance.Vysara.Controls.ContentControl' has no settable property 'ContentTemplate'")]
+	[Arguments("<Border>\n<UIElement.Background>Red</UIElement.Background>\n</Border>", "'BinaryVibrance.Vysara.UIElement' has no settable property 'Background'")]
+	[Arguments("<Button>\n<UIElement.Template><ControlTemplate><Border /></ControlTemplate></UIElement.Template>\n</Button>", "'BinaryVibrance.Vysara.UIElement' has no settable property 'Template'")]
 	public void A_property_element_its_object_does_not_have_is_VYSARA004_at_its_line(string body, string message)
 	{
 		var diagnostic = Fails(body);
@@ -362,6 +370,8 @@ public sealed class XamlMarkupGeneratorTests
 	[Test]
 	[Arguments("<Border><Border.Bogus>1</Border.Bogus></Border>", "VYSARA004")]
 	[Arguments("<Border><Nope.Prop>1</Nope.Prop></Border>", "VYSARA003")]
+	[Arguments("<Border><Nope.Resources /></Border>", "VYSARA003")]
+	[Arguments("<Button><Nope.Template><ControlTemplate><Border /></ControlTemplate></Nope.Template></Button>", "VYSARA003")]
 	[Arguments("<Border><Canvas.Bogus>1</Canvas.Bogus></Border>", "VYSARA004")]
 	[Arguments("<Border><Border.Padding /></Border>", "VYSARA020")]
 	[Arguments("<Border><Border.Child>text<TextBlock /></Border.Child></Border>", "VYSARA020")]

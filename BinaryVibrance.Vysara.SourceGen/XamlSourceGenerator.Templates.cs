@@ -19,62 +19,62 @@ partial class XamlSourceGenerator
 		var prop = localName.Substring(dot + 1);
 		var isElement = gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(ownerType, frameworkElement);
 
-		// The forms with a grammar of their own, on an object that has the property.
+		// A property of this element, where Owner (in the property element's XML namespace) is its type, or a base, that has
+		// it: <Border.Background>, <StackPanel.Children>, <vysara:TestBadge.Content>.
+		var ns = propEl.Name.Namespace;
+		var named = ResolveType(gen.Compilation, ns, owner);
+		var isOwner = named is not null && IsAssignableTo(ownerType, named);
+		var member = isOwner && FindAnyProperty(named!, prop) is not null ? FindAnyProperty(ownerType, prop) : null;
+
+		// The forms with a grammar of their own.
 		switch (prop)
 		{
 			case "VisualStateGroups" when owner == "VisualStateManager" && isElement:
 				EmitVisualStateGroups(gen, scope, ownerVar, propEl);
 				return;
-			case "Resources" when isElement:
+			case "Resources" when member is not null && isElement:
 				EmitResources(gen, scope, ownerVar, propEl);
 				return;
-			case "Template" when FindProperty(ownerType, "Template") is not null:
+			case "Template" when member is { SetMethod: not null }:
 				EmitControlTemplateProperty(gen, scope, ownerVar, ownerType, propEl);
 				return;
-			case "ItemTemplate" when FindProperty(ownerType, "ItemTemplate") is not null:
+			case "ItemTemplate" when member is { SetMethod: not null }:
 				EmitDataTemplateProperty(gen, scope, ownerVar, "ItemTemplate", propEl);
 				return;
-			case "ContentTemplate" when FindProperty(ownerType, "ContentTemplate") is not null:
+			case "ContentTemplate" when member is { SetMethod: not null }:
 				EmitDataTemplateProperty(gen, scope, ownerVar, "ContentTemplate", propEl);
 				return;
-			case "ItemsPanel" when FindProperty(ownerType, "ItemsPanel") is not null:
+			case "ItemsPanel" when member is { SetMethod: not null }:
 				EmitItemsPanelProperty(gen, scope, ownerVar, propEl);
 				return;
-			case "ColumnDefinitions" or "RowDefinitions" when owner == "Grid" && ResolveType(gen.Compilation, "Grid") is { } grid && IsAssignableTo(ownerType, grid):
+			case "ColumnDefinitions" or "RowDefinitions" when member is not null && ResolveType(gen.Compilation, "Grid") is { } grid && IsAssignableTo(ownerType, grid):
 				EmitGridDefinitions(gen, scope, ownerVar, propEl, prop);
 				return;
 		}
-
-		// A property of this element, where Owner (in the property element's XML namespace) is its type or a base:
-		// <Border.Background>, <StackPanel.Children>, <vysara:TestBadge.Content>.
-		var ns = propEl.Name.Namespace;
-		var ownsMember = ResolveType(gen.Compilation, ns, owner) is { } named && IsAssignableTo(ownerType, named);
-		if (ownsMember && FindAnyProperty(ownerType, prop) is { } member)
+		if (member is not null)
 		{
 			EmitMemberPropertyElement(gen, scope, ownerVar, ownerType, member, propEl);
 			return;
 		}
 
 		// Otherwise an attached property of the Owner type: <Grid.Row>, <vysara:Owner.Prop>.
-		if (FindAttachedSetter(gen, ns, owner, prop, out var attachedOwner) is { } setter)
+		if (FindAttachedSetter(gen, ns, owner, prop, out _) is { } setter)
 		{
 			if (AttachesTo(setter, ownerType))
-				EmitAttachedPropertyElement(gen, scope, ownerVar, attachedOwner!, setter, propEl);
+				EmitAttachedPropertyElement(gen, scope, ownerVar, named!, setter, propEl);
 			else
 				gen.Report(UnknownProperty, propEl, ownerType.ToDisplayString(), propEl.Name.LocalName);
 			return;
 		}
 
-		if (ownsMember)
-			gen.Report(UnknownProperty, propEl, ownerType.ToDisplayString(), prop);
-		else if (ns == ExtensionNs)
+		if (!isOwner && ns == ExtensionNs)
 			gen.Report(UnknownExtensionMember, propEl, localName);
-		else if (attachedOwner is null)
+		else if (named is null)
 			gen.Report(UnknownElement, propEl, owner);
-		else if (FindAnyProperty(attachedOwner, prop) is not null)
+		else if (FindAnyProperty(named, prop) is not null)
 			gen.Report(UnknownProperty, propEl, ownerType.ToDisplayString(), localName); // Owner has it, but this object is no Owner
 		else
-			gen.Report(UnknownProperty, propEl, attachedOwner.ToDisplayString(), prop);
+			gen.Report(UnknownProperty, propEl, named.ToDisplayString(), prop);
 	}
 
 	// Set a property the markup gives a value. Inside a ControlTemplate a dependency property takes it on its Template rung,
