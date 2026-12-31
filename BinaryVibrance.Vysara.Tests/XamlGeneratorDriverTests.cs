@@ -86,6 +86,26 @@ public sealed class XamlGeneratorDriverTests
 		driver.GetRunResult().DiagnosticIds().ShouldBe(["VYSARA009"]);
 	}
 
+	/// <summary>What a view generates, and what its errors say, turns on whether a class it names is partial, as a view's is, and
+	/// whether it is sealed, so an edit to either leaves nothing of the last run.</summary>
+	[Test]
+	[Arguments("<StackPanel {0}><local:Card /></StackPanel>", "public class Card { }", "public partial class Card { }")]
+	[Arguments("<local:Card {0} />", "public sealed class Card : BinaryVibrance.Vysara.Controls.ContentControl { }", "public class Card : BinaryVibrance.Vysara.Controls.ContentControl { }")]
+	public void Making_a_class_partial_or_unsealing_it_regenerates_a_view_that_names_it(string xaml, string before, string after)
+	{
+		xaml = string.Format(xaml, "xmlns=\"https://github.com/AtomicBlom/Vysara/ui\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\" xmlns:local=\"using:Demo\" x:Class=\"Demo.MyView\"");
+		static string CodeBehind(string card) => $"namespace Demo {{ internal partial class MyView {{ }} {card} }}";
+		static string Output(GeneratorDriverRunResult result) => string.Join("\n", [result.AllGeneratedText(), .. result.Diagnostics.Select(d => d.GetMessage())]);
+
+		var (driver, compilation) = XamlGeneratorHarness.Create(xaml, CodeBehind(before));
+		driver = driver.RunGenerators(compilation);
+		var old = Output(driver.GetRunResult());
+		driver = driver.RunGenerators(compilation.ReplaceSyntaxTree(compilation.SyntaxTrees.Single(), CSharpSyntaxTree.ParseText(CodeBehind(after))));
+
+		Output(driver.GetRunResult()).ShouldBe(Output(XamlGeneratorHarness.Run(xaml, CodeBehind(after))));
+		Output(driver.GetRunResult()).ShouldNotBe(old);
+	}
+
 	/// <summary>The generated code reaches the view's private members (a function may call a private method, a path read a
 	/// private property), so renaming one runs the generator again, which reports what no longer resolves, rather than
 	/// leaving a cached helper that calls a name the view no longer has. A body edit still re-runs nothing.</summary>

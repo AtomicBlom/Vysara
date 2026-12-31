@@ -70,6 +70,7 @@ public sealed class XamlMarkupGeneratorTests
 				public BinaryVibrance.Vysara.Controls.DataTemplate? ContentTemplate { get; set; }
 				public object? ItemsPanel { get; set; }
 			}
+			public class ControlTemplate { }
 			public static class Palette
 			{
 				public const string Title = "Title";
@@ -328,21 +329,29 @@ public sealed class XamlMarkupGeneratorTests
 			.ShouldBeEmpty();
 	}
 
-	// Views whose code-behind names no base (Card), and does (Named), a class that derives from the first, and one that isn't
-	// partial, so that it is no view's.
+	// Views whose code-behind names no base (Card, Blank, Own), and does (Named), a class that derives from the first, one that
+	// isn't partial and one that is static, so that they are no view's, and what holds the derived class, or an interface.
 	private const string Views = """
 		namespace Demo
 		{
 			public partial class V { }
 			public partial class Card { }
-			public class BigCard : Card { }
-			public partial class Named : BinaryVibrance.Vysara.Controls.ContentControl { }
+			public class BigCard : Card { public string Extra { get; set; } = ""; }
+			public partial class Blank { public string Title { get; set; } = ""; }
+			public partial class Own { public string Title { get; } = ""; }
+			public partial class Named : BinaryVibrance.Vysara.Controls.ContentControl { public string Title { get; set; } = ""; }
 			public class Plain { }
+			public static partial class Tools { }
+			public interface ITile { }
+			[BinaryVibrance.Vysara.ContentProperty(Name = "Items")]
+			public class Deck : BinaryVibrance.Vysara.DependencyObject { public System.Collections.Generic.List<BigCard> Items { get; } = new(); }
+			[BinaryVibrance.Vysara.ContentProperty(Name = "Items")]
+			public class Wall : BinaryVibrance.Vysara.DependencyObject { public System.Collections.Generic.List<ITile> Items { get; } = new(); }
 		}
 		""";
 
 	private static string NameTheBase(string view) =>
-		$"; if {view} is a view, name its base class in its code-behind, which is all that another view sees of it (partial class {view} : ContentControl, for a <ContentControl> root)";
+		$"; if {view} is a view, name its root's type as its base class in its code-behind, which is all that another view sees of it (partial class {view} : ContentControl); a root of a sealed type, such as a Grid, has to go in a ContentControl first";
 
 	/// <summary>Such a view is no element that another view can hold, and has none of its base's properties, as far as the
 	/// generator can see: the error says to name the base.</summary>
@@ -350,11 +359,14 @@ public sealed class XamlMarkupGeneratorTests
 	[Arguments("<local:Card />", "VYSARA026", "'StackPanel' cannot hold a Card: its Children takes a UIElement")]
 	[Arguments("<StackPanel.Children><local:Card Width=\"10\" /></StackPanel.Children>", "VYSARA026", "'StackPanel' cannot hold a Card: its Children takes a UIElement")]
 	[Arguments("<local:BigCard />", "VYSARA026", "'StackPanel' cannot hold a BigCard: its Children takes a UIElement")]
+	[Arguments("<StackPanel.Resources><local:Wall x:Key=\"W\"><local:Card /></local:Wall></StackPanel.Resources>", "VYSARA026", "'Wall' cannot hold a Card: its Items takes a ITile")]
 	[Arguments("<local:Card Width=\"10\" />", "VYSARA004", "'Demo.Card' has no settable property 'Width'")]
 	[Arguments("<local:BigCard Width=\"10\" />", "VYSARA004", "'Demo.BigCard' has no settable property 'Width'")]
 	[Arguments("<local:Card Grid.Row=\"1\" />", "VYSARA004", "'Demo.Card' has no settable property 'Grid.Row'")]
 	[Arguments("<local:Card><local:Card.Width>10</local:Card.Width></local:Card>", "VYSARA004", "'Demo.Card' has no settable property 'Width'")]
 	[Arguments("<local:Card><FrameworkElement.Width>10</FrameworkElement.Width></local:Card>", "VYSARA004", "'Demo.Card' has no settable property 'FrameworkElement.Width'")]
+	[Arguments("<local:Card><local:Named.Title>a</local:Named.Title></local:Card>", "VYSARA004", "'Demo.Card' has no settable property 'Named.Title'")]
+	[Arguments("<local:Card><local:Blank.Title>a</local:Blank.Title></local:Card>", "VYSARA004", "'Demo.Card' has no settable property 'Blank.Title'")]
 	[Arguments("<local:Card><Grid.Row>1</Grid.Row></local:Card>", "VYSARA004", "'Demo.Card' has no settable property 'Grid.Row'")]
 	public void An_error_that_a_views_unnamed_base_may_be_the_reason_for_says_to_name_it(string body, string id, string message)
 	{
@@ -365,12 +377,20 @@ public sealed class XamlMarkupGeneratorTests
 		Line(diagnostic).ShouldBe(BodyLine);
 	}
 
-	/// <summary>It doesn't where naming one would not help: the class is no view's, has a base that is seen, or could only take
-	/// what is asked of it by being of a sealed type.</summary>
+	/// <summary>It doesn't where naming one would not help: the class is no view's, has a base that is seen, or has the property
+	/// itself with no setter; what is asked of it is to be of a type that no view is, being sealed, no element or derived from
+	/// the view; or the property is asked of another object.</summary>
 	[Test]
 	[Arguments("<local:Plain />", "VYSARA026", "'StackPanel' cannot hold a Plain: its Children takes a UIElement")]
+	[Arguments("<local:Tools />", "VYSARA026", "'StackPanel' cannot hold a Tools: its Children takes a UIElement")]
+	[Arguments("<StackPanel.Resources><local:Deck x:Key=\"D\"><local:Card /></local:Deck></StackPanel.Resources>", "VYSARA026", "'Deck' cannot hold a Card: its Items takes a BigCard")]
+	[Arguments("<Border><Border.RenderTransform><TransformGroup><local:Card /></TransformGroup></Border.RenderTransform></Border>", "VYSARA026", "'TransformGroup' cannot hold a Card: its Children takes a Transform")]
 	[Arguments("<local:Named Nope=\"10\" />", "VYSARA004", "'Demo.Named' has no settable property 'Nope'")]
+	[Arguments("<local:Own Title=\"a\" />", "VYSARA004", "'Demo.Own' has no settable property 'Title'")]
 	[Arguments("<local:Card><Grid.Resources /></local:Card>", "VYSARA004", "'Demo.Card' has no settable property 'Grid.Resources'")]
+	[Arguments("<local:Card><Brush.Opacity>1</Brush.Opacity></local:Card>", "VYSARA004", "'Demo.Card' has no settable property 'Brush.Opacity'")]
+	[Arguments("<local:Card><local:BigCard.Extra>a</local:BigCard.Extra></local:Card>", "VYSARA004", "'Demo.Card' has no settable property 'BigCard.Extra'")]
+	[Arguments("<Border><local:Card.Width>10</local:Card.Width></Border>", "VYSARA004", "'Demo.Card' has no settable property 'Width'")]
 	public void An_error_that_a_views_base_is_not_the_reason_for_says_nothing_of_it(string body, string id, string message)
 	{
 		var diagnostic = XamlGeneratorHarness.Run(View(id == "VYSARA026" ? body : string.Format(InDataTemplate, body)), Views).Diagnostics.ShouldHaveSingleItem();
@@ -894,16 +914,33 @@ public sealed class XamlMarkupGeneratorTests
 		Line(twice).ShouldBe(BodyLine + 1);
 	}
 
+	/// <summary>An app's property that can hold the template its name stands for takes one, and whatever else it can hold, an
+	/// object of the app's own class of a template's name included.</summary>
 	[Test]
 	[Arguments("Template", "<ControlTemplate><Border /></ControlTemplate>", "new global::BinaryVibrance.Vysara.Controls.ControlTemplate {")]
 	[Arguments("ItemTemplate", "<DataTemplate><Border /></DataTemplate>", "new global::BinaryVibrance.Vysara.Controls.DataTemplate {")]
 	[Arguments("ContentTemplate", "<DataTemplate><Border /></DataTemplate>", "new global::BinaryVibrance.Vysara.Controls.DataTemplate {")]
 	[Arguments("ItemsPanel", "<ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>", "new global::BinaryVibrance.Vysara.Controls.ItemsPanelTemplate {")]
 	[Arguments("Template", "<SolidColorBrush Color=\"Red\" />", "SolidColorBrush(")]
+	[Arguments("Template", "<local:ControlTemplate />", "new Demo.ControlTemplate()")]
 	[Arguments("ItemsPanel", "any text", "\"any text\"")]
-	public void An_apps_property_that_can_hold_a_template_takes_one(string name, string value, string expected) =>
+	public void An_apps_property_that_can_hold_a_template_takes_one_or_anything_else_it_can_hold(string name, string value, string expected) =>
 		Generates($"<StackPanel.Resources><local:Slot x:Key=\"L\"><local:Slot.{name}>{value}</local:Slot.{name}></local:Slot></StackPanel.Resources>")
 			.ShouldContain(expected);
+
+	/// <summary>One of Vysara's other templates, or a second one, is reported at its line, and not as a template that can't hold
+	/// what is in it.</summary>
+	[Test]
+	[Arguments("Template", "\n<DataTemplate><Border /></DataTemplate>", "holding a DataTemplate (it takes one ControlTemplate)")]
+	[Arguments("ItemTemplate", "\n<ControlTemplate><Border /></ControlTemplate>", "holding a ControlTemplate (it takes one DataTemplate)")]
+	[Arguments("ItemsPanel", "<ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>\n<ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>", "holding a ItemsPanelTemplate (it takes one ItemsPanelTemplate)")]
+	public void An_apps_property_that_can_hold_a_template_takes_the_one_it_is_named_for(string name, string value, string message)
+	{
+		var diagnostic = Fails($"<StackPanel.Resources><local:Slot x:Key=\"L\"><local:Slot.{name}>{value}</local:Slot.{name}></local:Slot></StackPanel.Resources>");
+		diagnostic.Id.ShouldBe("VYSARA020");
+		diagnostic.GetMessage().ShouldContain(message);
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
 
 	[Test]
 	[Arguments("<ItemsControl><ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel></ItemsControl>")]

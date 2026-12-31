@@ -641,8 +641,8 @@ partial class XamlSourceGenerator
 			|| ResolveType(gen.Compilation, child.Name.Namespace == XNamespace.None ? Ui : child.Name.Namespace, child.Name.LocalName) is not { } childType
 			|| types.Any(type => gen.Compilation.ClassifyConversion(childType, type).IsImplicit))
 			return false;
-		var hint = types.All(static type => type.IsSealed) ? "" : NameTheBase(gen, childType);
-		gen.Report(WrongChildType, child, owner.Name, childType.Name, target.Name, string.Join(" or ", types.Select(static type => type.Name)) + hint);
+		gen.Report(WrongChildType, child, owner.Name, childType.Name, target.Name,
+			string.Join(" or ", types.Select(static type => type.Name)) + NameTheBase(gen, childType, [.. types]));
 		return true;
 	}
 
@@ -785,17 +785,26 @@ partial class XamlSourceGenerator
 	}
 
 	// What an error about `type` adds where the reason for it may be that the generator can't see the base of a view: how to
-	// name it. Empty for any other type.
-	private static string NameTheBase(Gen gen, INamedTypeSymbol type) =>
-		MayBeView(gen, type) && WithUnseenBase(gen, type) is { } view
-			? $"; if {view.Name} is a view, name its base class in its code-behind, which is all that another view sees of it (partial class {view.Name} : ContentControl, for a <ContentControl> root)"
+	// have it seen, which takes a root that a class can derive from. `wanted` are the types that `type` has to be one of, where
+	// the markup says. Empty where naming a base would not help: `type` is no view's, or no view is one of `wanted`.
+	private static string NameTheBase(Gen gen, INamedTypeSymbol type, params ITypeSymbol[] wanted) =>
+		MayBeView(gen, type) && WithUnseenBase(gen, type) is { IsStatic: false } view && (wanted.Length == 0 || wanted.Any(w => MayDeriveFrom(gen, view, w)))
+			? $"; if {view.Name} is a view, name its root's type as its base class in its code-behind, which is all that another view sees of it (partial class {view.Name} : ContentControl); a root of a sealed type, such as a Grid, has to go in a ContentControl first"
 			: "";
 
+	// Whether `view`, whose base the generator can't see, may turn out to be a `wanted`: an interface, or a class that isn't
+	// sealed, doesn't derive from the view itself, and is an element, a base of every element, or another such view.
+	private static bool MayDeriveFrom(Gen gen, INamedTypeSymbol view, ITypeSymbol wanted) =>
+		wanted.TypeKind == TypeKind.Interface
+		|| wanted is INamedTypeSymbol { TypeKind: TypeKind.Class, IsSealed: false } named && !IsAssignableTo(named, view)
+			&& gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.UIElement") is { } uiElement
+			&& (IsAssignableTo(named, uiElement) || IsAssignableTo(uiElement, named) || MayBeView(gen, named));
+
 	// Report that `type` has no settable property `property`. `holder` is the type that has it, or that it is attached to,
-	// where the markup says: no view is of a sealed one, so naming a base would not help.
+	// where the markup says. One that `type` is seen to have has no setter, whatever its base is.
 	private static void ReportUnknownProperty(Gen gen, XObject at, INamedTypeSymbol type, string property, ITypeSymbol? holder = null)
 	{
-		if (holder is not { IsSealed: true } && NameTheBase(gen, type) is { Length: > 0 } hint)
+		if (FindAnyProperty(type, property) is null && NameTheBase(gen, type, holder is null ? [] : [holder]) is { Length: > 0 } hint)
 			gen.Report(UnknownPropertyOfView, at, type.ToDisplayString(), property, hint);
 		else
 			gen.Report(UnknownProperty, at, type.ToDisplayString(), property);
@@ -1001,16 +1010,17 @@ partial class XamlSourceGenerator
 	// A root element's x:Class, through whatever prefix the markup gives XAML's namespace.
 	private static readonly Regex XClassAttribute = new(@"\b[\w.-]+:Class\s*=\s*[""']([^""']+)[""']", RegexOptions.CultureInvariant);
 
-	// One type's surface: its shape (base, interfaces, abstract/static), then each non-private member with its
-	// accessibility, type, parameters and accessors. A property that gains a setter, changes type or becomes
-	// internal changes the generated code, so each of those changes the fingerprint.
+	// One type's surface: its shape (base, interfaces, abstract/static, sealed, which a view's root and base turn on, and
+	// partial, which a view is), then each non-private member with its accessibility, type, parameters and accessors. A property
+	// that gains a setter, changes type or becomes internal changes the generated code, so each of those changes the fingerprint.
 	private static void AppendSurface(StringBuilder sb, INamedTypeSymbol type, CancellationToken ct)
 	{
 		ct.ThrowIfCancellationRequested();
 		sb.Append(type.ToDisplayString(SurfaceFormat)).Append(':').Append(type.BaseType?.ToDisplayString(SurfaceFormat));
 		foreach (var iface in type.AllInterfaces.Select(static i => i.ToDisplayString(SurfaceFormat)).OrderBy(static s => s, StringComparer.Ordinal))
 			sb.Append(',').Append(iface);
-		sb.Append(type.IsAbstract ? " abstract" : "").Append(type.IsStatic ? " static" : "").Append('{');
+		sb.Append(type.IsAbstract ? " abstract" : "").Append(type.IsStatic ? " static" : "").Append(type.IsSealed ? " sealed" : "")
+			.Append(IsPartial(type, ct) ? " partial" : "").Append('{');
 		foreach (var member in type.GetMembers()
 			.Where(static m => m.DeclaredAccessibility is not (Accessibility.Private or Accessibility.NotApplicable))
 			.Select(static m => m.ToDisplayString(SurfaceFormat))
