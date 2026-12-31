@@ -217,33 +217,13 @@ public sealed class DrawListCompositor : IUICompositor, IDrawListSource
 			list.BeginLayer(clip, alpha, Vector4.Zero);
 			alpha = 1f;
 		}
-		if (run.ShadowBrush is { } shadow)
-			AddGlyphLayer(list, run, shadow, GlyphLayer.Shadow, matrix, alpha, clip);
-		if (run.OutlineBrush is { } outline && run.OutlineThickness > 0f)
-			AddGlyphLayer(list, run, outline, GlyphLayer.Outline, matrix, alpha, clip);
-		if (run.Brush is { } fill)
-			AddGlyphLayer(list, run, fill, GlyphLayer.Fill, matrix, alpha, clip);
+		if (run.ShadowBrush is not null)
+			list.AddGlyphRun(run, run.ShadowBrush, matrix, alpha, clip, GlyphLayer.Shadow);
+		if (run.OutlineBrush is not null && run.OutlineThickness > 0f)
+			list.AddGlyphRun(run, run.OutlineBrush, matrix, alpha, clip, GlyphLayer.Outline);
+		list.AddGlyphRun(run, run.Brush, matrix, alpha, clip, GlyphLayer.Fill);
 		if (grouped)
 			list.EndLayer(clip);
-	}
-
-	// One layer of a glyph run, painted by a colour or a linear gradient over the run's layout box.
-	private static void AddGlyphLayer(UIDrawList list, GlyphRunContent run, CompositionBrush paint, GlyphLayer layer, in Matrix3x2 matrix,
-		float alpha, in Rect clip)
-	{
-		switch (paint)
-		{
-			case CompositionColorBrush color:
-				list.AddGlyphRun(run, color.Color.ToPremultiplied(alpha * color.Opacity), matrix, clip, layer: layer);
-				break;
-			case CompositionLinearGradientBrush gradient:
-				list.AddGlyphRun(run, default, matrix, clip, gradient, GradientLine.For(gradient, run.Size), alpha * gradient.Opacity, layer);
-				break;
-			case CompositionSurfaceBrush:
-				// Glyphs are drawn from the font atlas, and a glyph prim samples one texture, so an image can't paint them.
-				// The text foregrounds refuse an image brush where it is set; one put on the content directly draws nothing.
-				break;
-		}
 	}
 
 	// A shape: its fill, then its stroke over it, each tessellated through the content's cache for the scale it is drawn

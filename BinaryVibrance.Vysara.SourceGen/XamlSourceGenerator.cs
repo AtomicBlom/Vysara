@@ -667,7 +667,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		RecordElementSource(gen, scope, el, type, var);
 
 		// The element carries its x:Name at run time, as in WinUI, which is what a diagnostics tool addresses it by.
-		if (hasName && gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(type, frameworkElement))
+		var isFrameworkElement = gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(type, frameworkElement);
+		if (hasName && isFrameworkElement)
 			scope.Emit($"{var}.Name = {Quote(nameAttr!.Value)};");
 
 		foreach (var attr in el.Attributes())
@@ -741,7 +742,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 			}
 
 			// {StaticResource key} / {x:Null} / {x:Static Owner.Member}
-			if (TryMarkupValue(gen, scope, attr, var, inner, prop.Type, name, out var markupCode))
+			if (TryMarkupValue(gen, scope, attr, isFrameworkElement ? var : null, inner, prop.Type, name, out var markupCode))
 			{
 				if (markupCode is not null)
 					EmitSet(gen, scope, attr, type, var, prop, markupCode);

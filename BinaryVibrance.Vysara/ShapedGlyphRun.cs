@@ -108,14 +108,15 @@ internal sealed class ShapedGlyphRun
 				else
 					high = mid - 1;
 			}
-			var cut = string.Concat(line[..low].TrimEnd(), ellipsis);
+			var kept = line[..low].TrimEnd();
+			var cut = string.Concat(kept, ellipsis);
 			var first = Glyphs.Count;
 			var advance = shaper.Shape(cut, font, features, Glyphs);
 			Offset(first, start);
 			// The ellipsis stands for what was cut: its glyphs point at the last character kept
 			for (var i = first; i < Glyphs.Count; i++)
-				if (Glyphs[i].Cluster >= start + low)
-					Glyphs[i] = Glyphs[i] with { Cluster = start + Math.Max(0, low - 1) };
+				if (Glyphs[i].Cluster >= start + kept.Length)
+					Glyphs[i] = Glyphs[i] with { Cluster = start + Math.Max(0, kept.Length - 1) };
 			Lines.Add(new ShapedLine(first, Glyphs.Count - first, advance, advance));
 			return advance;
 		}

@@ -41,6 +41,33 @@
 			</StackPanel>
 		</Border>
 
+		<TextBlock Text="Highlighted ranges" Style="{x:Static local:GalleryTheme.SectionHeading}" />
+		<Border Style="{x:Static local:GalleryTheme.Card}">
+			<StackPanel Orientation="Vertical">
+				<TextBlock Text="A word in its own colour, and a gradient one." FontSize="22" Foreground="#ECEFF6" Margin="0,0,0,6">
+					<TextBlock.TextHighlighters>
+						<TextHighlighter Foreground="#FFB000">
+							<TextHighlighter.Ranges>
+								<TextRange StartIndex="2" Length="4" />
+							</TextHighlighter.Ranges>
+						</TextHighlighter>
+						<TextHighlighter>
+							<TextHighlighter.Foreground>
+								<LinearGradientBrush StartPoint="0.61,0" EndPoint="0.78,0">
+									<GradientStop Color="#40C8FF" Offset="0" />
+									<GradientStop Color="#FF4D6D" Offset="1" />
+								</LinearGradientBrush>
+							</TextHighlighter.Foreground>
+							<TextHighlighter.Ranges>
+								<TextRange StartIndex="32" Length="8" />
+							</TextHighlighter.Ranges>
+						</TextHighlighter>
+					</TextBlock.TextHighlighters>
+				</TextBlock>
+				<TextBlock Text="Two TextHighlighters on one text block, which is laid out as it was." Style="{x:Static local:GalleryTheme.Note}" />
+			</StackPanel>
+		</Border>
+
 		<TextBlock Text="Type scale" Style="{x:Static local:GalleryTheme.SectionHeading}" />
 		<Border Style="{x:Static local:GalleryTheme.Card}">
 			<StackPanel Orientation="Vertical">

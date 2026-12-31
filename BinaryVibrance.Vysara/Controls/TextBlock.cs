@@ -17,8 +17,9 @@ namespace BinaryVibrance.Vysara.Controls;
 /// by an animation), they are those of the nearest <see cref="ContentPresenter"/>, <see cref="Control"/> or text block
 /// above, so the text a control's template or its string content shows takes the control's size and brush. The text
 /// breaks into lines at its line breaks and, with <see cref="TextWrapping"/>, at spaces to keep inside the width it is
-/// measured at; <see cref="TextTrimming"/> cuts a line still too wide short with an ellipsis; and
-/// <see cref="TextAlignment"/> places each line across the width the text block is arranged at.
+/// measured at; <see cref="TextTrimming"/> cuts a line still too wide short with an ellipsis;
+/// <see cref="TextAlignment"/> places each line across the width the text block is arranged at, and
+/// <see cref="TextHighlighters"/> paint parts of it in a colour of their own.
 /// </para>
 /// </summary>
 public sealed class TextBlock : FrameworkElement
@@ -108,6 +109,12 @@ public sealed class TextBlock : FrameworkElement
 	/// <summary>Whether a line still wider than that width is cut short with an ellipsis.</summary>
 	public TextTrimming TextTrimming { get => GetValue(TextTrimmingProperty); set => SetValue(TextTrimmingProperty, value); }
 
+	private TextHighlighterCollection? _highlighters;
+
+	/// <summary>What paints parts of the text in a colour of their own, WinUI's <c>TextHighlighters</c>: each paints its own
+	/// ranges, a later one over an earlier. They change nothing of the layout, and changing one repaints in place.</summary>
+	public IList<TextHighlighter> TextHighlighters => _highlighters ??= new TextHighlighterCollection(this);
+
 	// Measured from the run's shaping: each line's width in EM, which a size doesn't change, times the size. So an animated
 	// FontSize, or one inherited from above, re-measures without shaping anything (unless the text is fitted to the width,
 	// which is in EM too), and the same shaping draws the run.
@@ -140,6 +147,7 @@ public sealed class TextBlock : FrameworkElement
 		Listen(Foreground, attached);
 		Listen(TextEffects.GetOutlineBrush(this), attached);
 		Listen(TextEffects.GetShadowBrush(this), attached);
+		_highlighters?.Listen(attached);
 		// A root brings its font: one moved between roots measures again with the new root's.
 		if (attached)
 			InvalidateMeasure();
@@ -156,6 +164,7 @@ public sealed class TextBlock : FrameworkElement
 			TextFont, Typography.FeaturesOf(this));
 		content.TextAlignment = TextAlignment.ToComposition();
 		content.Fit = _fit;
+		content.UpdateHighlights(_highlighters is null ? default : _highlighters.Resolve(text.Length));
 		content.UpdateEffects(TextEffects.GetOutlineThickness(this), TextEffects.GetOutlineBrush(this)?.CompositionBrush,
 			TextEffects.GetShadowOffset(this).ToVector2(), TextEffects.GetShadowSoftness(this), TextEffects.GetShadowBrush(this)?.CompositionBrush);
 		// The run draws from the shaping its measure made, rather than shaping the same text again.
@@ -169,4 +178,15 @@ public sealed class TextBlock : FrameworkElement
 
 	/// <summary>A <see cref="TextEffects"/> brush changed: move the listener and repaint in place.</summary>
 	internal void OnTextEffectBrushChanged(Brush? old, Brush? @new) => OnBrushChanged(old, @new);
+
+	/// <summary>A highlighter was added, removed or replaced: repaint in place, with no layout or shaping.</summary>
+	internal void OnHighlightersChanged() => InvalidateContent();
+
+	private protected override void OnSubPropertyChanged(object source)
+	{
+		if (source is TextHighlighter)
+			InvalidateContent();
+		else
+			base.OnSubPropertyChanged(source);
+	}
 }
