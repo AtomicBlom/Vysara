@@ -20,5 +20,5 @@ public sealed class WaveTransformer : TextTransformer
 	public float Height { get => GetValue(HeightProperty); set => SetValue(HeightProperty, value); }
 
 	public override void Transform(in GlyphPlacement glyph, List<GlyphAppearance> appearances) =>
-		appearances.Add(new GlyphAppearance { Offset = new Vector2(0f, MathF.Sin(Phase + glyph.Index) * Height * glyph.FontSize) });
+		appearances.Add(new GlyphAppearance { Offset = new Vector2(0f, MathF.Sin(Phase + glyph.Index) * Height) });
 }

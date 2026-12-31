@@ -342,7 +342,7 @@ internal sealed class UIDrawList
 				{
 					var appearance = _appearances[a];
 					var own = layer == GlyphLayer.Fill && appearance.Color is { } color ? GlyphPaint.Of(color, alpha) : paint;
-					var placed = appearance.ToMatrix(pivot) * matrix;
+					var placed = appearance.ToMatrix(pivot, fontSize) * matrix;
 					if (!own.Draws || !(appearance.Opacity > 0f) || !float.IsFinite(placed.M31 + placed.M32))
 						continue;
 					var drawn = GlyphField.Of(run, layer, TransformStretch.Of(placed).Smallest, appearance.Softness);

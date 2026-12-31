@@ -145,7 +145,7 @@ public sealed class TextTransformerTests
 	[Arguments(-2f)]
 	public void A_glyph_is_scaled_and_turned_about_its_origin_and_then_moved_with_its_outline_and_its_shadow(float across)
 	{
-		var moved = new GlyphAppearance { Offset = new Vector2(5f, -3f), Scale = new Vector2(across, 0.5f), Rotation = 90f };
+		var moved = new GlyphAppearance { Offset = new Vector2(0.25f, -0.15f), Scale = new Vector2(across, 0.5f), Rotation = 90f };
 		var before = Draw(WithEffects(Text("a")));
 		var origins = new List<Vector2>();
 		var after = Draw(WithEffects(Text("a", new Transformer((in GlyphPlacement glyph, List<GlyphAppearance> all) =>
@@ -162,7 +162,7 @@ public sealed class TextTransformerTests
 			var shadow = i < 4 ? new Vector2(0.1f, 0.05f) * FontSize : Vector2.Zero;
 			var from = before[i].Position - shadow - origins[0];
 			// Clockwise, y being down: what was to the right is below
-			var to = origins[0] + new Vector2(-from.Y * 0.5f, from.X * across) + new Vector2(5f, -3f) + shadow;
+			var to = origins[0] + new Vector2(-from.Y * 0.5f, from.X * across) + moved.Offset * FontSize + shadow;
 			Vector2.Distance(after[i].Position, to).ShouldBeLessThan(1e-3f);
 			after[i].Uv.ShouldBe(before[i].Uv);
 			after[i].Custom.X.ShouldBe(before[i].Custom.X * 0.5f, 1e-3f);
@@ -227,11 +227,11 @@ public sealed class TextTransformerTests
 	[Test]
 	public void A_glyph_that_moves_keeps_its_part_of_a_gradient()
 	{
-		var (still, moved) = (Text("abc"), Text("abc", Each(new GlyphAppearance { Offset = new Vector2(30f, 0f), Opacity = 0.5f })));
+		var (still, moved) = (Text("abc"), Text("abc", Each(new GlyphAppearance { Offset = new Vector2(1.5f, 0f), Opacity = 0.5f })));
 		(still.Foreground, moved.Foreground) = (Gradient(), Gradient());
 		foreach (var (at, was) in Draw(moved).Zip(Draw(still)))
 		{
-			at.Position.X.ShouldBe(was.Position.X + 30f, 1e-3f);
+			at.Position.X.ShouldBe(was.Position.X + 1.5f * FontSize, 1e-3f);
 			Vector4.Distance(at.Color.ToVector4(), was.Color.ToVector4() * 0.5f).ShouldBeLessThan(1e-3f);
 		}
 	}
@@ -331,7 +331,7 @@ public sealed class TextTransformerTests
 
 		static (SoftwareRasterizer Pixels, OverlayVertex[] Quad) Rasterize(float softness)
 		{
-			var text = Text("o", Each(new GlyphAppearance { Softness = softness, Offset = new Vector2(20f, 0f) }));
+			var text = Text("o", Each(new GlyphAppearance { Softness = softness, Offset = new Vector2(0.5f, 0f) }));
 			text.FontSize = 60f;
 			var root = Root(text);
 			root.LayoutPass(new Size(Width, Height));
@@ -347,7 +347,7 @@ public sealed class TextTransformerTests
 	[Test]
 	public void A_faded_text_block_fades_as_one()
 	{
-		var away = new GlyphAppearance { Offset = new Vector2(100f, 60f) };
+		var away = new GlyphAppearance { Offset = new Vector2(5f, 3f) };
 		var (whole, faded) = (Ink(1f), Ink(0.5f));
 		whole.Most.ShouldBe(1f, 0.01f);
 		faded.Most.ShouldBe(0.5f, 0.01f);
@@ -447,9 +447,9 @@ public sealed class TextTransformerTests
 		transformer.ListenerCount.ShouldBe(2);
 		var still = Lefts();
 
-		across = 7f;
+		across = 0.35f;
 		transformer.Change();
-		Lefts().ShouldBe([still[0] + 7f, still[1] + 7f], 1e-3f);
+		Lefts().ShouldBe([still[0] + across * FontSize, still[1] + across * FontSize], 1e-3f);
 
 		panel.Children.Remove(first);
 		transformer.ListenerCount.ShouldBe(1);
@@ -458,13 +458,13 @@ public sealed class TextTransformerTests
 		Lefts().ShouldBe([still[1]], 1e-3f);
 
 		// What changes while nothing is listening is there when the text comes back
-		across = 9f;
+		across = 0.45f;
 		transformer.Change();
 		var version = first.Visual.Content!.Version;
 		panel.Children.Add(first);
 		transformer.ListenerCount.ShouldBe(1);
 		first.Visual.Content!.Version.ShouldNotBe(version);
-		Lefts().ShouldBe([still[1], still[0] + 9f], 1e-3f);
+		Lefts().ShouldBe([still[1], still[0] + across * FontSize], 1e-3f);
 
 		float[] Lefts() => [.. Draw(root).Chunk(4).Select(static quad => quad[0].Position.X)];
 	}

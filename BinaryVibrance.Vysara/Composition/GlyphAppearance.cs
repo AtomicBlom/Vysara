@@ -13,7 +13,9 @@ public record struct GlyphAppearance
 	{
 	}
 
-	/// <summary>How far it is moved, in the run's own units, y down.</summary>
+	/// <summary>How far it is moved, in EM, y down, as <see cref="GlyphRunContent.ShadowOffset"/> is a shadow's, so it is the same at
+	/// any size of text. A distance in the run's own units, such as one from <see cref="GlyphPlacement.Origin"/>, is divided by
+	/// <see cref="GlyphPlacement.FontSize"/>.</summary>
 	public Vector2 Offset { get; set; }
 
 	/// <summary>
@@ -40,11 +42,15 @@ public record struct GlyphAppearance
 	/// </summary>
 	public HdrColor? Color { get; set; }
 
-	/// <summary>Where it puts what is laid out, scaled and turned about <paramref name="pivot"/>.</summary>
-	internal readonly Matrix3x2 ToMatrix(Vector2 pivot)
+	/// <summary>
+	/// Where it puts what is laid out at <paramref name="fontSize"/>, scaled and turned about
+	/// <paramref name="pivot"/>.
+	/// </summary>
+	internal readonly Matrix3x2 ToMatrix(Vector2 pivot, float fontSize)
 	{
+		var moved = Matrix3x2.CreateTranslation(Offset * fontSize);
 		if (Rotation == 0f && Scale == Vector2.One)
-			return Matrix3x2.CreateTranslation(Offset);
-		return Matrix3x2.CreateScale(Scale, pivot) * Matrix3x2.CreateRotation(Rotation * (MathF.PI / 180f), pivot) * Matrix3x2.CreateTranslation(Offset);
+			return moved;
+		return Matrix3x2.CreateScale(Scale, pivot) * Matrix3x2.CreateRotation(Rotation * (MathF.PI / 180f), pivot) * moved;
 	}
 }

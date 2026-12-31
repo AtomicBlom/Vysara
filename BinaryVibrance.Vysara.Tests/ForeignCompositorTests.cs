@@ -116,7 +116,7 @@ public sealed class ForeignCompositorTests
 		public float Rotation { get => GetValue(RotationProperty); set => SetValue(RotationProperty, value); }
 
 		public override void Transform(in GlyphPlacement glyph, List<GlyphAppearance> appearances) =>
-			appearances.Add(new GlyphAppearance { Offset = new Vector2(glyph.Index, 3f), Scale = new Vector2(1.5f, 0.5f), Rotation = Rotation });
+			appearances.Add(new GlyphAppearance { Offset = new Vector2(0.05f * glyph.Index, 0.15f), Scale = new Vector2(1.5f, 0.5f), Rotation = Rotation });
 	}
 
 	// Works out where each glyph of a run of one line goes, and makes no draw list.
@@ -153,7 +153,7 @@ public sealed class ForeignCompositorTests
 					foreach (var appearance in appearances)
 					{
 						var placed = Matrix3x2.CreateScale(appearance.Scale, origin) * Matrix3x2.CreateRotation(appearance.Rotation * MathF.PI / 180f, origin) *
-							Matrix3x2.CreateTranslation(appearance.Offset) * matrix;
+							Matrix3x2.CreateTranslation(appearance.Offset * run.FontSize) * matrix;
 						foreach (var corner in (Vector2[])[new(left, top), new(right, top), new(right, bottom), new(left, bottom)])
 							Corners.Add(Vector2.Transform(corner, placed));
 					}

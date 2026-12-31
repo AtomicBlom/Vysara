@@ -18,10 +18,10 @@ public sealed class WaveTransformer : TextTransformer
 		var along = glyph.Origin.X / glyph.FontSize * 0.9f;
 		var letter = new GlyphAppearance
 		{
-			Offset = new Vector2(0f, MathF.Sin(along) * Height * glyph.FontSize),
+			Offset = new Vector2(0f, MathF.Sin(along) * Height),
 			Rotation = MathF.Atan(MathF.Cos(along) * Height * 0.9f) * (180f / MathF.PI),
 		};
-		appearances.Add(letter with { Offset = letter.Offset + new Vector2(-0.12f, 0.12f) * glyph.FontSize, Opacity = 0.2f, Softness = 0.25f });
+		appearances.Add(letter with { Offset = letter.Offset + new Vector2(-0.12f, 0.12f), Opacity = 0.2f, Softness = 0.25f });
 		appearances.Add(letter);
 	}
 }
