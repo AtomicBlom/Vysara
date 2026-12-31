@@ -32,6 +32,20 @@ public sealed class LateResourceTests
 	// setting Palette.Theme on an element puts them in the element's.
 	private static (Diagnostic[] Reported, object? Found) Run(string body, string found, bool fromCode, string root = Derivable)
 	{
+		var (xaml, codeBehind) = View(body, found, fromCode, root);
+		var view = XamlGeneratorHarness.Load(xaml, codeBehind).GetType("Demo.V")!;
+		return ([.. XamlGeneratorHarness.Run(xaml, codeBehind).Diagnostics], view.GetProperty("Found")!.GetValue(Activator.CreateInstance(view)));
+	}
+
+	// What the same view reports, for one that can't be built.
+	private static Diagnostic[] Reported(string body, string root)
+	{
+		var (xaml, codeBehind) = View(body, "null", fromCode: false, root);
+		return [.. XamlGeneratorHarness.Run(xaml, codeBehind).Diagnostics];
+	}
+
+	private static (string Xaml, string CodeBehind) View(string body, string found, bool fromCode, string root)
+	{
 		body = body.Replace("Root.Resources>", root + ".Resources>");
 		var xaml = $$"""
 			<{{root}} xmlns="https://github.com/AtomicBlom/Vysara/ui"
@@ -82,8 +96,7 @@ public sealed class LateResourceTests
 				}
 			}
 			""";
-		var view = XamlGeneratorHarness.Load(xaml, codeBehind).GetType("Demo.V")!;
-		return ([.. XamlGeneratorHarness.Run(xaml, codeBehind).Diagnostics], view.GetProperty("Found")!.GetValue(Activator.CreateInstance(view)));
+		return (xaml, codeBehind);
 	}
 
 	public static IEnumerable<(string Form, string Body, string Found)> WrittenOnlyLater() =>
@@ -231,10 +244,10 @@ public sealed class LateResourceTests
 		value.ShouldBe("Border");
 		reported.ShouldBeEmpty();
 
-		Run($"<Root.Resources>{unfit}</Root.Resources><ContentControl>{box}</ContentControl>", "null", fromCode: false, Sealed)
-			.Reported.ShouldHaveSingleItem().Id.ShouldBe("VYSARA012");
-		Run($"<local:Card><local:Card.Resources>{unfit}</local:Card.Resources>{box}</local:Card>", "null", fromCode: true, Sealed)
-			.Reported.ShouldHaveSingleItem().Id.ShouldBe("VYSARA012");
+		Reported($"<Root.Resources>{unfit}</Root.Resources><ContentControl>{box}</ContentControl>", Sealed)
+			.ShouldHaveSingleItem().Id.ShouldBe("VYSARA012");
+		Reported($"<local:Card><local:Card.Resources>{unfit}</local:Card.Resources>{box}</local:Card>", Sealed)
+			.ShouldHaveSingleItem().Id.ShouldBe("VYSARA012");
 	}
 
 	/// <summary>An application's own control may have a Resources of its own that is no dictionary (a game's stock of ore),
