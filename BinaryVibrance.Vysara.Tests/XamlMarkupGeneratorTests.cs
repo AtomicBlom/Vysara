@@ -703,16 +703,16 @@ public sealed class XamlMarkupGeneratorTests
 	}
 
 	[Test]
-	public void A_protected_setter_is_set_on_an_unsealed_root_which_the_generated_class_derives_from()
+	[Arguments(" Depth=\"2\" />")]
+	[Arguments("><local:Level.Depth>2</local:Level.Depth></local:Level>")]
+	public void A_protected_setter_is_set_on_an_unsealed_root_which_the_generated_class_derives_from(string depth)
 	{
-		const string xaml = """
+		var xaml = """
 			<local:Level xmlns="https://github.com/AtomicBlom/Vysara/ui"
 			             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 			             xmlns:local="using:Demo"
-			             x:Class="Demo.W" Depth="2">
-			  <local:Level.Depth>3</local:Level.Depth>
-			</local:Level>
-			""";
+			             x:Class="Demo.W"
+			""" + depth;
 		var codeBehind = CodeBehind.Replace("public partial class V", "public partial class W { } public partial class V");
 		var result = XamlGeneratorHarness.Run(xaml, codeBehind);
 		result.Diagnostics.ShouldBeEmpty();
@@ -793,5 +793,175 @@ public sealed class XamlMarkupGeneratorTests
 		var diagnostic = Fails(body);
 		diagnostic.Id.ShouldBe(id);
 		Line(diagnostic).ShouldBe(BodyLine);
+	}
+
+	// --- Attributes on markup that is read rather than built: a style, its setters, property elements ---
+
+	// Markup with an attribute, `{0}`, on its third line.
+	private const string OnStyle = "<StackPanel.Resources>\n<Style x:Key=\"S\" TargetType=\"Border\"\n{0} />\n</StackPanel.Resources>";
+	private const string OnSetter = "<StackPanel.Resources><Style x:Key=\"S\" TargetType=\"Border\">\n<Setter Property=\"Opacity\" Value=\"1\"\n{0} />\n</Style></StackPanel.Resources>";
+	private const string OnPropertyElement = "<Border>\n<Border.Padding\n{0}>1</Border.Padding>\n</Border>";
+
+	[Test]
+	[Arguments(OnStyle, "Nope=\"1\"", "VYSARA004", "'Style' has no settable property 'Nope'")]
+	[Arguments(OnStyle, "Grid.Row=\"1\"", "VYSARA004", "'Style' has no settable property 'Grid.Row'")]
+	[Arguments(OnStyle, "vysara:Glow.Radius=\"1\"", "VYSARA004", "'Style' has no settable property 'Glow.Radius'")]
+	[Arguments(OnStyle, "x:Name=\"Named\"", "VYSARA025", "'x:Name' on <Style>")]
+	[Arguments(OnStyle, "x:Load=\"False\"", "VYSARA025", "'x:Load' on <Style>")]
+	[Arguments(OnSetter, "Nope=\"1\"", "VYSARA004", "'Setter' has no settable property 'Nope'")]
+	[Arguments(OnSetter, "Grid.Row=\"1\"", "VYSARA004", "'Setter' has no settable property 'Grid.Row'")]
+	[Arguments(OnSetter, "x:Name=\"Named\"", "VYSARA025", "'x:Name' on <Setter>")]
+	[Arguments(OnSetter, "Target=\"Box.Opacity\"", "VYSARA025", "names its property with Property")]
+	[Arguments(OnPropertyElement, "Nope=\"1\"", "VYSARA025", "'Nope' on <Border.Padding>")]
+	[Arguments(OnPropertyElement, "Grid.Row=\"1\"", "VYSARA025", "'Grid.Row' on <Border.Padding>")]
+	[Arguments(OnPropertyElement, "x:Name=\"Named\"", "VYSARA025", "'x:Name' on <Border.Padding>")]
+	[Arguments(OnPropertyElement, "x:Key=\"Named\"", "VYSARA025", "'x:Key' on <Border.Padding>")]
+	public void An_attribute_that_read_markup_does_not_take_is_an_error_at_its_line(string markup, string attribute, string id, string message)
+	{
+		var diagnostic = Fails(string.Format(markup, attribute));
+		diagnostic.Id.ShouldBe(id);
+		diagnostic.GetMessage().ShouldContain(message);
+		Line(diagnostic).ShouldBe(BodyLine + 2);
+	}
+
+	[Test]
+	[Arguments("<TextBlock><vysara:TextEffects.OutlineBrush{0}><SolidColorBrush Color=\"Red\" /></vysara:TextEffects.OutlineBrush></TextBlock>")]
+	[Arguments("<Border><Canvas.Left{0}>1</Canvas.Left></Border>")]
+	[Arguments("<StackPanel><StackPanel.Children{0}><Border /></StackPanel.Children></StackPanel>")]
+	[Arguments("<Border><Border.Resources{0}><Style TargetType=\"Border\" /></Border.Resources></Border>")]
+	[Arguments("<StackPanel.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries{0} /></ResourceDictionary></StackPanel.Resources>")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\"><Setter Property=\"Opacity\"><Setter.Value{0}>1</Setter.Value></Setter></Style></StackPanel.Resources>")]
+	[Arguments("<ContentControl><ContentControl.Template{0}><ControlTemplate><Border /></ControlTemplate></ContentControl.Template></ContentControl>")]
+	[Arguments("<ContentControl><ContentControl.Template><ControlTemplate><Border><Border.Padding{0}>1</Border.Padding></Border></ControlTemplate></ContentControl.Template></ContentControl>")]
+	[Arguments("<ItemsControl><ItemsControl.ItemTemplate{0}><DataTemplate><Border /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>")]
+	[Arguments("<ItemsControl><ItemsControl.ItemsPanel{0}><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel></ItemsControl>")]
+	[Arguments("<Grid><Grid.RowDefinitions{0}><RowDefinition /></Grid.RowDefinitions></Grid>")]
+	[Arguments("<Grid><Grid.RowDefinitions><RowDefinition><RowDefinition.Height{0}>Auto</RowDefinition.Height></RowDefinition></Grid.RowDefinitions></Grid>")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups{0} /></ContentControl>")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualStateGroup.Transitions{0} /></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\"><VisualState.Setters{0} /></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\"><VisualState.Storyboard{0}><Storyboard /></VisualState.Storyboard></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>")]
+	public void No_property_element_takes_an_attribute(string body)
+	{
+		var diagnostic = Fails(string.Format(body, "\nNope=\"1\""));
+		diagnostic.Id.ShouldBe("VYSARA025");
+		diagnostic.GetMessage().ShouldStartWith("'Nope' on <");
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
+
+	[Test]
+	[Arguments(OnStyle)]
+	[Arguments(OnSetter)]
+	[Arguments(OnPropertyElement)]
+	public void Read_markup_keeps_design_time_and_namespace_attributes_and_warns_of_x_Uid_and_foreign_ones(string markup)
+	{
+		Generates(string.Format(markup, "d:Nope=\"1\" d:Grid.Row=\"1\" xmlns:e=\"urn:e\" mc:Ignorable=\"e\" e:Nope=\"1\""));
+		foreach (var ignored in new[] { "x:Uid=\"Greeting\"", "f:Nope=\"1\"", "xml:space=\"preserve\"" })
+		{
+			var diagnostic = XamlGeneratorHarness.Run(View(string.Format(markup, ignored)), CodeBehind).Diagnostics.ShouldHaveSingleItem();
+			(diagnostic.Id, diagnostic.Severity).ShouldBe(("VYSARA013", DiagnosticSeverity.Warning));
+			Line(diagnostic).ShouldBe(BodyLine + 2);
+		}
+	}
+
+	[Test]
+	[Arguments("<Setter Property=\"Opacity\"><Setter.Value>1</Setter.Value>\n<Setter.Value>0</Setter.Value></Setter>", "Setter holding a Setter.Value")]
+	[Arguments("<Setter Property=\"Opacity\" Value=\"1\">\n<Border /></Setter>", "Setter holding a Border")]
+	public void What_a_styles_setter_holds_beside_its_value_is_VYSARA020_at_its_line(string setter, string message)
+	{
+		var diagnostic = Fails($"<StackPanel.Resources><Style TargetType=\"Border\">{setter}</Style></StackPanel.Resources>");
+		diagnostic.Id.ShouldBe("VYSARA020");
+		diagnostic.GetMessage().ShouldContain(message);
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
+
+	// --- A property set twice ---
+
+	[Test]
+	[Arguments("<Border Padding=\"1\">\n<Border.Padding>2</Border.Padding></Border>", "Border.Padding")]
+	[Arguments("<Border Background=\"Red\">\n<Border.Background><SolidColorBrush Color=\"Red\" /></Border.Background></Border>", "Border.Background")]
+	[Arguments("<TextBlock Text=\"{x:Bind Caption}\">\n<TextBlock.Text>b</TextBlock.Text></TextBlock>", "TextBlock.Text")]
+	[Arguments("<Border Canvas.Left=\"1\">\n<Canvas.Left>2</Canvas.Left></Border>", "Canvas.Left")]
+	[Arguments("<Border vysara:Glow.Radius=\"1\">\n<vysara:Glow.Radius>2</vysara:Glow.Radius></Border>", "Glow.Radius")]
+	[Arguments("<Border><Border.Padding>1</Border.Padding>\n<Border.Padding>2</Border.Padding></Border>", "Border.Padding")]
+	[Arguments("<Border><Canvas.Left>1</Canvas.Left>\n<Canvas.Left>2</Canvas.Left></Border>", "Canvas.Left")]
+	[Arguments("<Border><Border.Child><TextBlock /></Border.Child>\n<TextBlock /></Border>", "Border.Child")]
+	[Arguments("<Border><TextBlock />\n<TextBlock /></Border>", "Border.Child")]
+	[Arguments("<Button Content=\"a\">\n<TextBlock /></Button>", "Button.Content")]
+	[Arguments("<Button Template=\"{StaticResource T}\">\n<Button.Template><ControlTemplate><Border /></ControlTemplate></Button.Template></Button>", "Button.Template")]
+	[Arguments("<Button><Button.Template><ControlTemplate><Border /></ControlTemplate></Button.Template>\n<Control.Template><ControlTemplate><Border /></ControlTemplate></Control.Template></Button>", "Button.Template")]
+	[Arguments("<ContentControl><VisualStateManager.VisualStateGroups />\n<VisualStateManager.VisualStateGroups /></ContentControl>", "VisualStateManager.VisualStateGroups")]
+	[Arguments("<TextBlock x:Name=\"Named\"\nName=\"Other\" />", "TextBlock.Name")]
+	[Arguments("<ContentControl><ContentControl.Template><ControlTemplate><Border Padding=\"1\">\n<Border.Padding>2</Border.Padding></Border></ControlTemplate></ContentControl.Template></ContentControl>", "Border.Padding")]
+	public void A_property_set_twice_on_one_element_is_VYSARA025_at_the_second(string body, string property)
+	{
+		var diagnostic = Fails(body);
+		diagnostic.Id.ShouldBe("VYSARA025");
+		diagnostic.GetMessage().ShouldStartWith($"Setting {property} twice");
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
+
+	/// <summary>Only a value that would be lost is a mistake: a collection keeps what each form adds to it, and an element
+	/// inside another has properties of its own.</summary>
+	[Test]
+	public void A_collection_filled_in_two_places_and_a_property_set_on_two_elements_are_no_mistake()
+	{
+		var code = Generates("""
+			<StackPanel Width="1"><StackPanel.Children><Border Width="1" Padding="1" Canvas.Left="1" /></StackPanel.Children><Border Padding="2"><Canvas.Left>2</Canvas.Left><d:Border /><TextBlock /></Border></StackPanel>
+			<Border><Border.Resources><Style x:Key="A" TargetType="Border" /></Border.Resources><Border.Resources><Style x:Key="B" TargetType="Border" /></Border.Resources></Border>
+			""");
+		code.ShouldContain(".Resources.Add(\"A\"");
+		code.ShouldContain(".Resources.Add(\"B\"");
+	}
+
+	// --- BasedOn ---
+
+	// Where a style, `{1}` on the second line, finds the resource it is based on, `{0}`.
+	private const string InOneDictionary = "<StackPanel.Resources>{0}\n{1}</StackPanel.Resources>";
+	private const string FromMerged = "<StackPanel.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary>{0}</ResourceDictionary></ResourceDictionary.MergedDictionaries>\n{1}</ResourceDictionary></StackPanel.Resources>";
+	private const string FromAbove = "<StackPanel.Resources>{0}</StackPanel.Resources><Border><Border.Resources>\n{1}</Border.Resources></Border>";
+	private const string InATemplate = "<ContentControl><ContentControl.Template><ControlTemplate><Border><Border.Resources>{0}\n{1}</Border.Resources></Border></ControlTemplate></ContentControl.Template></ContentControl>";
+	private const string TextStyle = "<Style x:Key=\"T\" TargetType=\"TextBlock\" />";
+	private const string BorderStyle = "<Style x:Key=\"T\" TargetType=\"Border\" />";
+	private const string BasedOnT = "<Style x:Key=\"S\" TargetType=\"Border\" BasedOn=\"{StaticResource T}\" />";
+
+	[Test]
+	[Arguments(InOneDictionary, TextStyle, "'T' is for TextBlock")]
+	[Arguments(FromMerged, TextStyle, "'T' is for TextBlock")]
+	[Arguments(FromAbove, TextStyle, "'T' is for TextBlock")]
+	[Arguments(InATemplate, TextStyle, "'T' is for TextBlock")]
+	[Arguments(InOneDictionary, "<SolidColorBrush x:Key=\"T\" Color=\"Red\" />", "'T' is no style")]
+	public void A_BasedOn_that_names_no_style_for_the_type_or_a_base_of_it_is_VYSARA012_at_its_line(string where, string resource, string message)
+	{
+		var diagnostic = Fails(string.Format(where, resource, BasedOnT));
+		diagnostic.Id.ShouldBe("VYSARA012");
+		diagnostic.GetMessage().ShouldEndWith($"expected a style for Border or a base of it; {message}");
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
+
+	/// <summary>A key is looked up as it is at run time, nearest first and an element's own dictionary before those merged
+	/// into it, and one that isn't found in the view may be the application's.</summary>
+	[Test]
+	[Arguments(InOneDictionary, "<Style x:Key=\"T\" TargetType=\"FrameworkElement\" />")]
+	[Arguments(FromMerged, BorderStyle)]
+	[Arguments(FromAbove, BorderStyle)]
+	[Arguments(InOneDictionary, "")]
+	[Arguments("<StackPanel.Resources>" + TextStyle + "</StackPanel.Resources><Border><Border.Resources>{0}{1}</Border.Resources></Border>", BorderStyle)]
+	[Arguments("<StackPanel.Resources><ResourceDictionary>{0}<ResourceDictionary.MergedDictionaries><ResourceDictionary>" + TextStyle + "</ResourceDictionary></ResourceDictionary.MergedDictionaries>{1}</ResourceDictionary></StackPanel.Resources>", BorderStyle)]
+	[Arguments("<StackPanel.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary>" + TextStyle + "</ResourceDictionary><ResourceDictionary>{0}</ResourceDictionary></ResourceDictionary.MergedDictionaries>{1}</ResourceDictionary></StackPanel.Resources>", BorderStyle)]
+	[Arguments("<Border><Border.Resources>{0}</Border.Resources></Border><Border><Border.Resources>{1}</Border.Resources></Border>", TextStyle)]
+	public void A_BasedOn_that_may_name_a_style_for_the_type_or_a_base_of_it_is_let_through(string where, string resource) =>
+		Generates(string.Format(where, resource, BasedOnT));
+
+	/// <summary>A view needn't name its base in its code-behind, so a style for one may be based on a style for a base it
+	/// can't be seen to have.</summary>
+	[Test]
+	[Arguments("ContentControl", null)]
+	[Arguments("TextBlock", "VYSARA012")] // sealed, so no view is one
+	public void A_style_for_a_view_whose_code_behind_names_no_base_may_be_based_on_one_for_its_base(string type, string? id)
+	{
+		var xaml = View($$"""<StackPanel.Resources><Style x:Key="T" TargetType="{{type}}" /><Style TargetType="local:Card" BasedOn="{StaticResource T}" /></StackPanel.Resources>""");
+		XamlGeneratorHarness.Run(xaml, "namespace Demo { public partial class V { } public partial class Card { } }").DiagnosticIds()
+			.ShouldBe(id is null ? [] : [id]);
 	}
 }

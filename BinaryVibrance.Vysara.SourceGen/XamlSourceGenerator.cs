@@ -345,6 +345,10 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 			Diagnostics.Add(MakeDiagnostic(descriptor, Path, Text, node, args));
 	}
 
+	// A resource with an x:Key: the element whose Resources hold it, the dictionary it is in there (that element's own, or
+	// one merged into it), and the type it styles where it is a Style, null for anything else.
+	private sealed record KeyedResource(string Owner, string Dictionary, string Key, INamedTypeSymbol? StyleFor);
+
 	// The emission target + binding context for EmitElement. The page scope builds InitializeComponent (named
 	// elements become fields; {x:Bind}s defer into the _Bindings helper; events wire to `this`). A template scope
 	// builds a static factory method body instead (named elements become locals; {x:Bind}/{TemplateBinding} resolve
@@ -362,6 +366,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// The markup ancestors (and the current element) whose <X.Resources> are emitted, outermost first: where a
 		// {StaticResource} resolved during construction finds its key. A control template starts with the templated control.
 		public List<string> ResourceOwners { get; init; } = [];
+		// The keyed resources written so far in this scope, which a style's BasedOn is checked against (UnfitBase).
+		public List<KeyedResource> KeyedResources { get; } = [];
 		public bool IsTemplate { get; init; }
 		public bool IsControlTemplate { get; init; }
 		// The {x:Bind}/{TemplateBinding} data-root expression (e.g. "__data" / "__tc") and its type, for a template.
@@ -440,6 +446,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		var pageType = compilation.GetTypeByMetadataName(fullClass);
 		var gen = new Gen(compilation, input.Path, text, pageType, ct) { PageClass = pageType is null ? $"global::{fullClass}" : Fq(pageType) };
 		gen.PageNames = PageElements(gen, root);
+		ReportPropertyElementAttributes(gen, root);
 		var pageScope = new Scope { Body = gen.Body, Names = gen.UsedNames, PageExpr = "this" };
 
 		var rootVar = EmitElement(gen, pageScope, root, isRoot: true);
@@ -671,6 +678,12 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		if (hasName && isFrameworkElement)
 			scope.Emit($"{var}.Name = {Quote(nameAttr!.Value)};");
 
+		// The properties set on the element so far, by attributes, property elements and content (ReportIfGiven). An x:Name
+		// has set its Name.
+		var given = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+		if (hasName && isFrameworkElement && FindProperty(type, "Name") is { } nameProperty)
+			given.Add(nameProperty);
+
 		foreach (var attr in el.Attributes())
 		{
 			var attrNs = attr.Name.Namespace;
@@ -678,7 +691,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 				continue;
 			if (attrNs == ExtensionNs || attr.Name.LocalName.Contains('.'))
 			{
-				EmitAttachedProperty(gen, scope, var, type, attr);
+				EmitAttachedProperty(gen, scope, var, type, given, attr);
 				continue;
 			}
 			if (attrNs != XNamespace.None)
@@ -712,6 +725,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 				gen.Report(OutsideSubset, attr, $"Setting {type.Name}.{name}", unassignable);
 				continue;
 			}
+			ReportIfGiven(gen, given, attr, type, prop);
 
 			if (!IsMarkup(value, out var inner))
 			{
@@ -769,7 +783,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 			}
 			if (childEl.Name.LocalName.Contains('.'))
 			{
-				HandlePropertyElement(gen, scope, var, type, childEl);
+				HandlePropertyElement(gen, scope, var, type, given, childEl);
 				continue;
 			}
 			// A child the content property can't take is reported here, not left to a C# error in generated code.
@@ -779,6 +793,13 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 			{
 				gen.Report(WrongChildType, childEl, type.Name, childType.Name, expected.Name, itemType.Name);
 				continue;
+			}
+			if (content is { } filled && FindAnyProperty(type, filled.Name) is { } contentProperty)
+			{
+				if (filled.IsCollection)
+					given.Add(contentProperty);
+				else
+					ReportIfGiven(gen, given, childEl, type, contentProperty);
 			}
 			var childVar = EmitElement(gen, scope, childEl);
 			if (childVar is null)
@@ -793,7 +814,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		if (stateGroups is not null)
 		{
 			foreach (var groups in stateGroups)
-				HandlePropertyElement(gen, scope, var, type, groups);
+				HandlePropertyElement(gen, scope, var, type, given, groups);
 		}
 		scope.ResourceOwners.RemoveRange(resourceDepth, scope.ResourceOwners.Count - resourceDepth);
 

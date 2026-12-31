@@ -77,16 +77,15 @@ partial class XamlSourceGenerator
 			EmitObjectAttribute(gen, scope, animVar, animType, attr);
 		}
 
-		// The target first: an object animation's values convert for the type of the property it sets.
+		// The target first: an object animation's values convert for the type of the property it sets. An animation that names
+		// no element, or no property of it, is reported, since it would run and set nothing.
 		(INamedTypeSymbol Type, string Expr)? target = null;
-		var targetResolved = targetName is null;
 		if (targetName is not null)
 		{
 			var tn = targetName.Value.Trim();
 			if (scope.NamedElements.TryGetValue(tn, out var named))
 			{
 				target = named;
-				targetResolved = true;
 				scope.Emit($"{animVar}.Target = {named.Expr};");
 			}
 			else
@@ -94,19 +93,27 @@ partial class XamlSourceGenerator
 		}
 		ITypeSymbol? valueType = null;
 		IFieldSymbol? propertyField = null;
-		if (targetProp is not null && targetResolved && TryResolveTargetPath(gen, targetProp, target, kind, name, out var path, out valueType, out propertyField))
+		if (targetProp is null)
+			gen.Report(BadPropertyElement, animEl, $"{name} (needs a Storyboard.TargetProperty)");
+		else if (targetName is null)
+			gen.Report(BadPropertyPath, targetProp, targetProp.Value.Trim(), "there is no Storyboard.TargetName to look the property up on");
+		else if (target is { } element && TryResolveTargetPath(gen, targetProp, element, kind, name, out var path, out valueType, out propertyField))
 			scope.Emit($"{animVar}.TargetProperty = {path};");
-		else if (targetProp is null && kind == AnimationKind.ObjectKeyFrames)
-			gen.Report(BadPropertyElement, animEl, $"{name} (needs a Storyboard.TargetProperty, whose type its values convert for)");
 
 		// Children: an easing function, or a keyframe animation's keys (directly, or inside <X.KeyFrames>).
 		var keyFrames = 0;
 		var lastKeyTime = 0.0;
+		var eased = false;
 		foreach (var child in animEl.Elements())
 		{
 			var local = child.Name.LocalName;
 			if (!hasKeyFrames && local == name + ".EasingFunction")
+			{
+				if (eased)
+					ReportTwice(gen, child, local);
+				eased = true;
 				EmitEasingFunction(gen, scope, $"{animVar}.EasingFunction", child);
+			}
 			else if (hasKeyFrames && (local == name + ".KeyFrames" || local.IndexOf('.') < 0))
 			{
 				foreach (var keyEl in local.IndexOf('.') < 0 ? [child] : child.Elements())
@@ -184,14 +191,7 @@ partial class XamlSourceGenerator
 					break;
 			}
 		}
-		XElement? valueEl = null;
-		foreach (var child in ObjectChildren(setterEl))
-		{
-			if (child.Name.LocalName == "Setter.Value" && valueEl is null)
-				valueEl = child;
-			else
-				gen.Report(BadPropertyElement, child, child.Name.LocalName);
-		}
+		var valueEl = SetterValueElement(gen, setterEl);
 		if (reported)
 			return (null, null);
 		if (targetAttr is null || (valueAttr is null) == (valueEl is null))
@@ -256,10 +256,16 @@ partial class XamlSourceGenerator
 			EmitObjectAttribute(gen, scope, keyVar, keyType, attr);
 		}
 
+		var eased = false;
 		foreach (var child in keyEl.Elements())
 		{
 			if (name == "EasingDoubleKeyFrame" && child.Name.LocalName == "EasingDoubleKeyFrame.EasingFunction")
+			{
+				if (eased)
+					ReportTwice(gen, child, child.Name.LocalName);
+				eased = true;
 				EmitEasingFunction(gen, scope, $"{keyVar}.EasingFunction", child);
+			}
 			else
 				gen.Report(BadPropertyElement, child, child.Name.LocalName);
 		}
@@ -383,7 +389,7 @@ partial class XamlSourceGenerator
 	// step and that this kind of animation can drive the final property, whose value type is `propertyType`. Reports and
 	// returns false otherwise. For a visual state's Setter, `setterPath` is the path after the element's name in its Target,
 	// `attr`, which is reported on.
-	private static bool TryResolveTargetPath(Gen gen, XAttribute attr, (INamedTypeSymbol Type, string Expr)? target, AnimationKind kind,
+	private static bool TryResolveTargetPath(Gen gen, XAttribute attr, (INamedTypeSymbol Type, string Expr) target, AnimationKind kind,
 		string animationName, out string expr, out ITypeSymbol? propertyType, out IFieldSymbol? propertyField, string? setterPath = null)
 	{
 		expr = "";
@@ -405,7 +411,7 @@ partial class XamlSourceGenerator
 
 		var dependencyObject = gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.DependencyObject");
 		var fields = new List<string>();
-		var current = target?.Type;
+		var current = target.Type;
 		for (var i = 0; i < steps.Count; i++)
 		{
 			var step = steps[i];
@@ -415,9 +421,7 @@ partial class XamlSourceGenerator
 				if (step.Prefix is not null && attr.Parent!.GetNamespaceOfPrefix(step.Prefix) == ExtensionNs)
 					gen.Report(UnknownExtensionMember, attr, $"{step.Owner}.{step.Property}");
 				else
-					gen.Report(BadPropertyPath, attr, raw, step.Owner is null
-						? "there is no Storyboard.TargetName to look the property up on"
-						: $"'{step}' names no known type");
+					gen.Report(BadPropertyPath, attr, raw, $"'{step}' names no known type");
 				return false;
 			}
 
@@ -436,15 +440,15 @@ partial class XamlSourceGenerator
 			// A step may name a more derived type than the property before it is declared to hold, as WinUI's
 			// (Border.Background).(SolidColorBrush.Color) does; the object found is checked when the animation begins. The
 			// element the path starts from is of the type it is written as, or, for the view itself, of the view's class.
-			var view = i == 0 && target?.Expr == "this" ? gen.PageType : null;
-			if (current is not null && !IsAttachedProperty(gen, declaring, step.Property) && !InheritsFrom(current, declaring)
+			var view = i == 0 && target.Expr == "this" ? gen.PageType : null;
+			if (!IsAttachedProperty(gen, declaring, step.Property) && !InheritsFrom(current, declaring)
 				&& !(i > 0 ? InheritsFrom(declaring, current) : view is not null && InheritsFrom(view, declaring)))
 			{
 				gen.Report(BadPropertyPath, attr, raw, $"'{declaring.Name}.{step.Property}' does not apply to a {current.Name}");
 				return false;
 			}
 			// An attached property applies to what its setter takes, which may be a more derived type in the same way.
-			if (current is not null && AttachedSetter(gen, declaring, step.Property) is { } setter
+			if (AttachedSetter(gen, declaring, step.Property) is { } setter
 				&& setter.Parameters[0].Type is INamedTypeSymbol holder && !AttachesTo(setter, current)
 				&& !(i > 0 ? InheritsFrom(holder, current) : view is not null && AttachesTo(setter, view)))
 			{
@@ -459,7 +463,7 @@ partial class XamlSourceGenerator
 				if (kind == AnimationKind.Color && IsBrush(gen, valueType))
 				{
 					var before = string.Join(".", steps.Take(i).Select(static s => s.ToString()));
-					var last = step.Owner is null ? $"({(current ?? declaring).Name}.{step.Property})" : step.ToString();
+					var last = step.Owner is null ? $"({current.Name}.{step.Property})" : step.ToString();
 					gen.Report(BrushOrTransformShorthand, attr, raw, $"names {declaring.Name}.{step.Property}, which holds a {valueType.Name} rather than a colour",
 						$"{(before.Length > 0 ? before + "." : "")}{last}.(SolidColorBrush.Color)");
 					return false;
@@ -543,7 +547,7 @@ partial class XamlSourceGenerator
 	// A path step's owner. A prefixed owner resolves through the prefix's XML namespace in scope at `context` (the
 	// extension namespace for `vysara:`). An unprefixed one is the type itself or a base of the object the step starts
 	// from, else a type in the default namespace (the owner of an attached property, such as Canvas).
-	private static INamedTypeSymbol? ResolvePathOwner(Gen gen, PathStep step, INamedTypeSymbol? current, XElement context)
+	private static INamedTypeSymbol? ResolvePathOwner(Gen gen, PathStep step, INamedTypeSymbol current, XElement context)
 	{
 		if (step.Prefix is not null)
 			return context.GetNamespaceOfPrefix(step.Prefix) is { } ns ? ResolveType(gen.Compilation, ns, step.Owner!) : null;
