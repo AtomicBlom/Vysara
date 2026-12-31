@@ -55,6 +55,21 @@ public sealed class XamlMarkupGeneratorTests
 				public float Inside { get; internal set; }
 			}
 			public class Level : BinaryVibrance.Vysara.Controls.ContentControl { public float Depth { get; protected set; } }
+			// Properties named as Vysara's own templates are, of other types.
+			public class Letter : BinaryVibrance.Vysara.DependencyObject
+			{
+				public string Template { get; set; } = "";
+				public string ItemTemplate { get; set; } = "";
+				public string ContentTemplate { get; set; } = "";
+				public string ItemsPanel { get; set; } = "";
+			}
+			public class Slot : BinaryVibrance.Vysara.DependencyObject
+			{
+				public object? Template { get; set; }
+				public BinaryVibrance.Vysara.Controls.FrameworkTemplate? ItemTemplate { get; set; }
+				public BinaryVibrance.Vysara.Controls.DataTemplate? ContentTemplate { get; set; }
+				public object? ItemsPanel { get; set; }
+			}
 			public static class Palette
 			{
 				public const string Title = "Title";
@@ -797,6 +812,78 @@ public sealed class XamlMarkupGeneratorTests
 		code.ShouldContain("new BinaryVibrance.Vysara.Controls.VirtualizingStackPanel()");
 		code.ShouldContain("new global::BinaryVibrance.Vysara.Animation.DoubleAnimation");
 	}
+
+	// A state of a control, with a storyboard of `animation`, that animates the Border before it.
+	private static string Animated(string animation, string besideTheGroup = "") => $"""
+		<Border x:Name="Box" /><ContentControl><VisualStateManager.VisualStateGroups>{besideTheGroup}<VisualStateGroup x:Name="G"><VisualState x:Name="A"><Storyboard>{animation}</Storyboard></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>
+		""";
+
+	// What an animation, a key frame or the groups hold, with `{0}` where something else is written beside it.
+	private const string InAnimation = """<DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="Opacity" To="1">{0}<DoubleAnimation.EasingFunction><CubicEase /></DoubleAnimation.EasingFunction></DoubleAnimation>""";
+	private const string BesideKeys = """<DoubleAnimationUsingKeyFrames Storyboard.TargetName="Box" Storyboard.TargetProperty="Width">{0}<LinearDoubleKeyFrame KeyTime="0" Value="1" /></DoubleAnimationUsingKeyFrames>""";
+	private const string InKeyFrames = """<DoubleAnimationUsingKeyFrames Storyboard.TargetName="Box" Storyboard.TargetProperty="Width"><DoubleAnimationUsingKeyFrames.KeyFrames>{0}<LinearDoubleKeyFrame KeyTime="0" Value="1" /></DoubleAnimationUsingKeyFrames.KeyFrames></DoubleAnimationUsingKeyFrames>""";
+	private const string InKeyFrame = """<DoubleAnimationUsingKeyFrames Storyboard.TargetName="Box" Storyboard.TargetProperty="Width"><EasingDoubleKeyFrame KeyTime="0" Value="1">{0}<EasingDoubleKeyFrame.EasingFunction><CubicEase /></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame></DoubleAnimationUsingKeyFrames>""";
+	private const string InObjectKeyFrame = """<ObjectAnimationUsingKeyFrames Storyboard.TargetName="Box" Storyboard.TargetProperty="Visibility"><DiscreteObjectKeyFrame KeyTime="0">{0}<DiscreteObjectKeyFrame.Value>Collapsed</DiscreteObjectKeyFrame.Value></DiscreteObjectKeyFrame></ObjectAnimationUsingKeyFrames>""";
+
+	[Test]
+	[Arguments(InAnimation)]
+	[Arguments(BesideKeys)]
+	[Arguments(InKeyFrames)]
+	[Arguments(InKeyFrame)]
+	[Arguments(InObjectKeyFrame)]
+	public void Design_time_markup_in_an_animation_or_a_key_frame_is_skipped(string animation)
+	{
+		var plain = Generates(Animated(string.Format(animation, "")));
+		Generates(Animated(string.Format(animation, """<d:Note /><d:Note.Text>designer only</d:Note.Text>"""))).ShouldBe(plain);
+
+		var other = Fails(Animated(string.Format(animation, "\n<Note />\n")));
+		other.Id.ShouldBe("VYSARA020");
+		Line(other).ShouldBe(BodyLine + 1);
+	}
+
+	[Test]
+	public void Design_time_markup_beside_a_VisualStateGroup_is_skipped()
+	{
+		var animation = string.Format(InAnimation, "");
+		Generates(Animated(animation, "<d:Note />")).ShouldBe(Generates(Animated(animation)));
+
+		var other = Fails(Animated(animation, "\n<Note />\n"));
+		other.Id.ShouldBe("VYSARA020");
+		Line(other).ShouldBe(BodyLine + 1);
+	}
+
+	// --- An app's own properties named as Vysara's templates are ---
+
+	[Test]
+	[Arguments("Template")]
+	[Arguments("ItemTemplate")]
+	[Arguments("ContentTemplate")]
+	[Arguments("ItemsPanel")]
+	public void A_property_named_as_a_template_but_of_another_type_is_set_as_any_other(string name)
+	{
+		static string Letter(string property) => $"<StackPanel.Resources><local:Letter x:Key=\"L\">{property}</local:Letter></StackPanel.Resources>";
+
+		Generates(Letter($"<local:Letter.{name}>Dear reader</local:Letter.{name}>")).ShouldContain($".{name} = \"Dear reader\";");
+
+		var template = Fails(Letter($"\n<local:Letter.{name}><DataTemplate><Border /></DataTemplate></local:Letter.{name}>"));
+		template.Id.ShouldBe("VYSARA020");
+		Line(template).ShouldBe(BodyLine + 1);
+
+		var twice = Fails(Letter($"<local:Letter.{name}>a</local:Letter.{name}>\n<local:Letter.{name}>b</local:Letter.{name}>"));
+		twice.Id.ShouldBe("VYSARA025");
+		Line(twice).ShouldBe(BodyLine + 1);
+	}
+
+	[Test]
+	[Arguments("Template", "<ControlTemplate><Border /></ControlTemplate>", "new global::BinaryVibrance.Vysara.Controls.ControlTemplate {")]
+	[Arguments("ItemTemplate", "<DataTemplate><Border /></DataTemplate>", "new global::BinaryVibrance.Vysara.Controls.DataTemplate {")]
+	[Arguments("ContentTemplate", "<DataTemplate><Border /></DataTemplate>", "new global::BinaryVibrance.Vysara.Controls.DataTemplate {")]
+	[Arguments("ItemsPanel", "<ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>", "new global::BinaryVibrance.Vysara.Controls.ItemsPanelTemplate {")]
+	[Arguments("Template", "<SolidColorBrush Color=\"Red\" />", "SolidColorBrush(")]
+	[Arguments("ItemsPanel", "any text", "\"any text\"")]
+	public void An_apps_property_that_can_hold_a_template_takes_one(string name, string value, string expected) =>
+		Generates($"<StackPanel.Resources><local:Slot x:Key=\"L\"><local:Slot.{name}>{value}</local:Slot.{name}></local:Slot></StackPanel.Resources>")
+			.ShouldContain(expected);
 
 	[Test]
 	[Arguments("<ItemsControl><ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel></ItemsControl>")]

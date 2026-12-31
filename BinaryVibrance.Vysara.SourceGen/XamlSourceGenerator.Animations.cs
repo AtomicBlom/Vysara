@@ -104,7 +104,7 @@ partial class XamlSourceGenerator
 		var keyFrames = 0;
 		var lastKeyTime = 0.0;
 		var eased = false;
-		foreach (var child in animEl.Elements())
+		foreach (var child in ObjectChildren(animEl))
 		{
 			var local = child.Name.LocalName;
 			if (!hasKeyFrames && local == name + ".EasingFunction")
@@ -116,7 +116,7 @@ partial class XamlSourceGenerator
 			}
 			else if (hasKeyFrames && (local == name + ".KeyFrames" || local.IndexOf('.') < 0))
 			{
-				foreach (var keyEl in local.IndexOf('.') < 0 ? [child] : child.Elements())
+				foreach (var keyEl in local.IndexOf('.') < 0 ? [child] : ObjectChildren(child))
 				{
 					keyFrames++;
 					var keyTime = kind == AnimationKind.ObjectKeyFrames
@@ -256,7 +256,7 @@ partial class XamlSourceGenerator
 		}
 
 		var eased = false;
-		foreach (var child in keyEl.Elements())
+		foreach (var child in ObjectChildren(keyEl))
 		{
 			if (name == "EasingDoubleKeyFrame" && child.Name.LocalName == "EasingDoubleKeyFrame.EasingFunction")
 			{
@@ -307,7 +307,7 @@ partial class XamlSourceGenerator
 		}
 
 		XElement? valueEl = null;
-		foreach (var child in keyEl.Elements())
+		foreach (var child in ObjectChildren(keyEl))
 		{
 			if (child.Name.LocalName == name + ".Value" && valueEl is null)
 				valueEl = child;

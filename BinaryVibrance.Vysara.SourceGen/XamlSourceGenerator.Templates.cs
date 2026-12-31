@@ -29,8 +29,23 @@ partial class XamlSourceGenerator
 		var member = isOwner && FindAnyProperty(named!, prop) is not null ? FindAnyProperty(ownerType, prop) : null;
 
 		// The forms with a grammar of their own.
-		if (member is { SetMethod: not null } && prop is "Template" or "ItemTemplate" or "ContentTemplate" or "ItemsPanel")
+		if (member is { SetMethod: not null } && TemplateFor(gen, member, propEl) is { } template)
+		{
 			ReportIfGiven(gen, given, propEl, ownerType, member);
+			switch (template)
+			{
+				case "ControlTemplate":
+					EmitControlTemplateProperty(gen, scope, ownerVar, ownerType, propEl);
+					break;
+				case "DataTemplate":
+					EmitDataTemplateProperty(gen, scope, ownerVar, prop, propEl);
+					break;
+				default:
+					EmitItemsPanelProperty(gen, scope, ownerVar, propEl);
+					break;
+			}
+			return;
+		}
 		switch (prop)
 		{
 			case "VisualStateGroups" when owner == "VisualStateManager" && isElement:
@@ -42,18 +57,6 @@ partial class XamlSourceGenerator
 				? member.SetMethod is not null && SymbolEqualityComparer.Default.Equals(member.Type, gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.ResourceDictionary"))
 				: unseen && (isOwner || named is { IsSealed: false } && FindAnyProperty(named, prop) is not null):
 				EmitResources(gen, scope, ownerVar, propEl);
-				return;
-			case "Template" when member is { SetMethod: not null }:
-				EmitControlTemplateProperty(gen, scope, ownerVar, ownerType, propEl);
-				return;
-			case "ItemTemplate" when member is { SetMethod: not null }:
-				EmitDataTemplateProperty(gen, scope, ownerVar, "ItemTemplate", propEl);
-				return;
-			case "ContentTemplate" when member is { SetMethod: not null }:
-				EmitDataTemplateProperty(gen, scope, ownerVar, "ContentTemplate", propEl);
-				return;
-			case "ItemsPanel" when member is { SetMethod: not null }:
-				EmitItemsPanelProperty(gen, scope, ownerVar, propEl);
 				return;
 			case "ColumnDefinitions" or "RowDefinitions" when member is not null && ResolveType(gen.Compilation, "Grid") is { } grid && IsAssignableTo(ownerType, grid):
 				EmitGridDefinitions(gen, scope, ownerVar, propEl, prop);
@@ -86,6 +89,28 @@ partial class XamlSourceGenerator
 			gen.Report(UnknownElement, propEl, owner);
 		else
 			gen.Report(UnknownProperty, propEl, named.ToDisplayString(), prop);
+	}
+
+	// The template that a property element for `member` holds, which has a grammar of its own: the one its name stands for,
+	// where the property is of that template's type, or can hold one (an object) and is given one. Null for any other property,
+	// an app's own of the same name and another type included.
+	private static string? TemplateFor(Gen gen, IPropertySymbol member, XElement propEl)
+	{
+		var template = member.Name switch
+		{
+			"Template" => "ControlTemplate",
+			"ItemTemplate" or "ContentTemplate" => "DataTemplate",
+			"ItemsPanel" => "ItemsPanelTemplate",
+			_ => null,
+		};
+		if (template is null || gen.Compilation.GetTypeByMetadataName($"BinaryVibrance.Vysara.Controls.{template}") is not { } type)
+			return null;
+		if (SymbolEqualityComparer.Default.Equals(member.Type, type))
+			return template;
+		var children = ObjectChildren(propEl);
+		return children.Count == 1 && children[0].Name.LocalName == template && gen.Compilation.ClassifyConversion(type, member.Type).IsImplicit
+			? template
+			: null;
 	}
 
 	// Set a property the markup gives a value. Inside a ControlTemplate a dependency property takes it on its Template rung,
@@ -270,7 +295,7 @@ partial class XamlSourceGenerator
 	{
 		var groupsVar = NewName(gen, "__vsg");
 		scope.Emit($"var {groupsVar} = new global::System.Collections.Generic.List<global::BinaryVibrance.Vysara.Animation.VisualStateGroup>();");
-		foreach (var groupEl in propEl.Elements())
+		foreach (var groupEl in ObjectChildren(propEl))
 		{
 			if (groupEl.Name.LocalName != "VisualStateGroup") { gen.Report(BadPropertyElement, groupEl, groupEl.Name.LocalName); continue; }
 			var groupVar = NewName(gen, "__vsgrp");
