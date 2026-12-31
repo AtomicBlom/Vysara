@@ -2,6 +2,7 @@ using System.Numerics;
 using BinaryVibrance.Vysara.Composition;
 using BinaryVibrance.Vysara.Controls;
 using BinaryVibrance.Vysara.Drawing;
+using BinaryVibrance.Vysara.Extensions;
 using BinaryVibrance.Vysara.Media;
 
 namespace BinaryVibrance.Vysara.Tests;
@@ -58,6 +59,108 @@ public sealed class ForeignCompositorTests
 		recoloured.Revision.ShouldBeGreaterThan(list.Revision);
 		recoloured.Vertices.Span[0].Color.ShouldBe(Blue.ToPremultiplied());
 		recoloured.Damage.IsEmpty.ShouldBeFalse();
+	}
+
+	/// <summary>What a glyph run says of its transformer is enough to draw by without a draw list: laid out through the atlas's
+	/// shaper, asked and placed as the boundary's types say, each corner is where <see cref="DrawListCompositor"/> has it, and a
+	/// change inside the transformer moves the versions that a compositor goes by.</summary>
+	[Test]
+	public void A_foreign_compositor_can_ask_a_runs_transformer_and_sees_a_change_in_it_through_the_versions()
+	{
+		var transformer = new Turning { Rotation = 30f };
+		var foreign = new GlyphCompositor();
+		var (theirs, ours) = (new UIHost(), new UIHost());
+		theirs.CreateRoot(UILayer.Default, compositor: foreign).Root.Content = Text();
+		ours.CreateRoot(UILayer.Default).Root.Content = Text();
+		Draw();
+		foreign.Corners.Count.ShouldBe(3 * 4);
+		Same();
+
+		var run = foreign.Run.ShouldNotBeNull();
+		var (visual, content) = (run.Version, run.Content!.Version);
+		transformer.Rotation = 75f;
+		run.Version.ShouldNotBe(visual);
+		run.Content!.Version.ShouldNotBe(content);
+		Draw();
+		Same();
+
+		TextBlock Text()
+		{
+			var text = new TextBlock { Text = "abc", FontSize = 20f };
+			TextEffects.SetTransformer(text, transformer);
+			return text;
+		}
+
+		void Draw()
+		{
+			foreach (var host in (UIHost[])[theirs, ours])
+			{
+				host.Tick(0.1, 0.1f, new Vector2(100f, 100f));
+				host.Render();
+			}
+		}
+
+		void Same()
+		{
+			foreach (var (corner, vertex) in foreign.Corners.Zip(ours.DrawLists[0].Data.Vertices.ToArray()))
+				Vector2.Distance(corner, vertex.Position).ShouldBeLessThan(1e-3f);
+		}
+	}
+
+	private sealed class Turning : TextTransformer
+	{
+		public static readonly DependencyProperty<Turning, float> RotationProperty =
+			DependencyProperty.Register(nameof(Rotation), new PropertyMetadata<Turning, float> { Invalidates = InvalidationFlags.Render });
+
+		public float Rotation { get => GetValue(RotationProperty); set => SetValue(RotationProperty, value); }
+
+		public override void Transform(in GlyphPlacement glyph, List<GlyphAppearance> appearances) =>
+			appearances.Add(new GlyphAppearance { Offset = new Vector2(glyph.Index, 3f), Scale = new Vector2(1.5f, 0.5f), Rotation = Rotation });
+	}
+
+	// Works out where each glyph of a run of one line goes, and makes no draw list.
+	private sealed class GlyphCompositor : IUICompositor
+	{
+		public List<Vector2> Corners { get; } = [];
+
+		/// <summary>The visual whose run it last came to.</summary>
+		public SpriteVisual? Run { get; private set; }
+
+		public void Composite(RootVisual root, DrawListId surface)
+		{
+			Corners.Clear();
+			Walk(root, Matrix3x2.Identity);
+		}
+
+		private void Walk(Visual visual, Matrix3x2 parent)
+		{
+			var matrix = visual.Transform * parent;
+			if (visual is SpriteVisual { Content: GlyphRunContent { Transformer: { } transformer } run } sprite)
+			{
+				Run = sprite;
+				var glyphs = new List<ShapedGlyph>();
+				run.Font.Shaper.Shape(run.Text, run.Font, run.Features, glyphs);
+				var baseline = -run.Font.Ascender * run.FontSize;
+				foreach (var shaped in glyphs)
+				{
+					var (glyph, pen) = (shaped.Glyph, (shaped.PenXEm + shaped.XOffsetEm) * run.FontSize);
+					var (left, right) = (pen + glyph.PlaneLeft * run.FontSize, pen + glyph.PlaneRight * run.FontSize);
+					var (top, bottom) = (baseline + glyph.PlaneTop * run.FontSize, baseline + glyph.PlaneBottom * run.FontSize);
+					var origin = new Vector2((left + right) / 2f, baseline);
+					var appearances = new List<GlyphAppearance>();
+					transformer.Transform(new GlyphPlacement(shaped.Cluster, 0, origin, run.FontSize), appearances);
+					foreach (var appearance in appearances)
+					{
+						var placed = Matrix3x2.CreateScale(appearance.Scale, origin) * Matrix3x2.CreateRotation(appearance.Rotation * MathF.PI / 180f, origin) *
+							Matrix3x2.CreateTranslation(appearance.Offset) * matrix;
+						foreach (var corner in (Vector2[])[new(left, top), new(right, top), new(right, bottom), new(left, bottom)])
+							Corners.Add(Vector2.Transform(corner, placed));
+					}
+				}
+			}
+			foreach (var child in visual.Children)
+				Walk(child, matrix);
+		}
 	}
 
 	// Draws each rect filled with a colour as one quad, rebuilding its list only when a visual's version has moved

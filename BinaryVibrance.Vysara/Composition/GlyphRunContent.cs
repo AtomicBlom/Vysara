@@ -121,7 +121,8 @@ public sealed class GlyphRunContent(string text, float fontSize, CompositionBrus
 	public IGlyphTransformer? Transformer { get; set => Change(ref field, value); }
 
 	/// <summary>Advance <see cref="VisualContent.Version"/>, as <see cref="Transformer"/> would now say something else. The run
-	/// stays shaped as it was.</summary>
+	/// stays shaped as it was. As with any change to a content in place, the visual that shows it has to be told too
+	/// (<see cref="Visual.MarkDirty"/>), as a text block tells its own.</summary>
 	public void InvalidateTransformer() => Advance();
 
 	private readonly List<GlyphHighlight> _highlights = [];

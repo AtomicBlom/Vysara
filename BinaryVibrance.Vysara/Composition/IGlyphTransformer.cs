@@ -9,9 +9,9 @@ namespace BinaryVibrance.Vysara.Composition;
 /// what it holds, and whoever changes what it holds calls <see cref="GlyphRunContent.InvalidateTransformer"/>.
 /// </para>
 /// <para>
-/// It is asked in the middle of drawing the run, so it must not change the run, nor the text block that the run is of. If it
-/// throws, the surface keeps the last frame it drew, the exception leaves the host's render, and it is asked again on the
-/// next frame.
+/// It is asked in the middle of drawing the run, so it must not change the run, nor the element that the run is of. What it
+/// throws leaves the compositor: <see cref="DrawListCompositor"/> then keeps the last list that it finished for the surface,
+/// and asks again the next time it draws it.
 /// </para>
 /// </summary>
 public interface IGlyphTransformer

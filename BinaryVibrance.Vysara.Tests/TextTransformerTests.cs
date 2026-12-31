@@ -342,21 +342,36 @@ public sealed class TextTransformerTests
 		}
 	}
 
-	/// <summary>Drawn over itself, a glyph would show through where the element is faded, so the run fades as one.</summary>
+	/// <summary>Drawn over itself, a glyph would show through where the element is faded, so the run fades as one, in a layer
+	/// that reaches to wherever its glyphs have gone.</summary>
 	[Test]
 	public void A_faded_text_block_fades_as_one()
 	{
-		var text = Text("a", Each(new GlyphAppearance(), new GlyphAppearance()));
-		text.Opacity = 0.5f;
-		var root = Root(text);
-		root.LayoutPass(new Size(Width, Height));
-		var rasterizer = new SoftwareRasterizer(Width, Height);
-		rasterizer.Render(root.Render());
-		var most = 0f;
-		for (var y = 0; y < Height; y++)
-			for (var x = 0; x < 20; x++)
-				most = MathF.Max(most, rasterizer.ReadLinear(x, y).W);
-		most.ShouldBe(0.5f, 0.01f);
+		var away = new GlyphAppearance { Offset = new Vector2(100f, 60f) };
+		var (whole, faded) = (Ink(1f), Ink(0.5f));
+		whole.Most.ShouldBe(1f, 0.01f);
+		faded.Most.ShouldBe(0.5f, 0.01f);
+		faded.All.ShouldBe(whole.All / 2f, 0.01f * whole.All);
+
+		(float Most, float All) Ink(float opacity)
+		{
+			var text = Text("a", Each(away, away));
+			text.Opacity = opacity;
+			var root = Root(text);
+			root.LayoutPass(new Size(Width, Height));
+			var rasterizer = new SoftwareRasterizer(Width, Height);
+			rasterizer.Render(root.Render());
+			var (most, all) = (0f, 0f);
+			for (var y = 0; y < Height; y++)
+			{
+				for (var x = 0; x < Width; x++)
+				{
+					var alpha = rasterizer.ReadLinear(x, y).W;
+					(most, all) = (MathF.Max(most, alpha), all + alpha);
+				}
+			}
+			return (most, all);
+		}
 	}
 
 	[Test]
@@ -376,6 +391,8 @@ public sealed class TextTransformerTests
 		var shaper = new ShapedRunCacheTests.CountingShaper();
 		var wave = new WaveTransformer();
 		var text = WithEffects(Text("your own warmth", wave));
+		text.Foreground = Gradient();
+		var beside = default(Rect);
 		var host = new UIHost();
 		var root = host.CreateRoot(UILayer.Default).Root;
 		(root.Font, root.Content) = (ShapedRunCacheTests.StandaloneAtlas(shaper), text);
@@ -397,6 +414,7 @@ public sealed class TextTransformerTests
 			for (var i = 0; i < 64; i++)
 				Frame(i);
 		});
+		beside.Width.ShouldBeGreaterThan(0f);
 		text.Visual.Content.ShouldBeSameAs(content);
 		(shaper.Shapes, shaper.Measures).ShouldBe((shapes, measures));
 
@@ -408,6 +426,7 @@ public sealed class TextTransformerTests
 		void Frame(float phase)
 		{
 			wave.Phase = phase;
+			beside = TextEffects.GetCharacterRect(text, 1); // as something put beside a letter asks on every frame
 			host.Tick(1.0 / 60.0, 0f, new Vector2(Width, Height));
 			host.Render();
 		}
