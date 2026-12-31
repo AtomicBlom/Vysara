@@ -296,7 +296,6 @@ internal sealed class UIDrawList
 			return;
 		var slot = SlotFor(font.Image);
 
-
 		var firstBaselineY = -font.Ascender * fontSize + offset.Y; // ascender is negative (y-down), so the top sits near y=0
 		var lineHeight = font.LineHeight * fontSize;
 
@@ -331,9 +330,14 @@ internal sealed class UIDrawList
 					continue;
 				}
 
-				var pivot = new Vector2(left + box.Width / 2f, baselineY);
+				// Worked out without the layer's offset, not by taking it off again: that rounds, and each layer of a glyph
+				// has to be told the same origin
+				var origin = new Vector2(
+					(sg.PenXEm + sg.XOffsetEm + (g.PlaneLeft + g.PlaneRight) / 2f) * fontSize + run.LineStart(shapedLine),
+					-font.Ascender * fontSize + l * lineHeight);
+				var pivot = origin + offset;
 				_appearances.Clear();
-				transformer.Transform(new GlyphPlacement(sg.Cluster, l, pivot - offset, fontSize), _appearances);
+				transformer.Transform(new GlyphPlacement(sg.Cluster, l, origin, fontSize), _appearances);
 				for (var a = 0; a < _appearances.Count; a++)
 				{
 					var appearance = _appearances[a];

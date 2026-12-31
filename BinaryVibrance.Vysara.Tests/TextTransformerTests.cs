@@ -118,11 +118,35 @@ public sealed class TextTransformerTests
 		asked.ShouldBe([0, 1, 2, 3, 4, 5, 5]);
 	}
 
-	/// <summary>The shadow and the outline of a glyph go where it goes, the shadow still lying the same way from it.</summary>
+	/// <summary>To the bit, so that what goes by where a glyph lies, such as noise, does the same to all of it.</summary>
 	[Test]
-	public void A_glyph_is_scaled_and_turned_about_its_origin_and_then_moved_with_its_outline_and_its_shadow()
+	public void A_glyphs_shadow_and_its_outline_are_told_the_very_origin_that_it_is()
 	{
-		var moved = new GlyphAppearance { Offset = new Vector2(5f, -3f), Scale = new Vector2(2f, 0.5f), Rotation = 90f };
+		var origins = new Dictionary<int, List<Vector2>>();
+		var text = WithEffects(Text("It's your own warmth. The oil only carries it.", new Transformer((in GlyphPlacement glyph, List<GlyphAppearance> _) =>
+		{
+			if (!origins.TryGetValue(glyph.Index, out var told))
+				origins[glyph.Index] = told = [];
+			told.Add(glyph.Origin);
+		})));
+		// Nothing here is a whole binary fraction, so to add the shadow's offset and take it off again would round
+		(text.FontSize, text.TextAlignment, text.Width) = (6.7f, TextAlignment.Center, 233f);
+		TextEffects.SetShadowOffset(text, new Point(0.07f, 0.03f));
+		Draw(text);
+
+		origins.Count.ShouldBe(38);
+		foreach (var (index, told) in origins)
+			told.ShouldBe([told[0], told[0], told[0]], $"glyph {index}");
+	}
+
+	/// <summary>The shadow and the outline of a glyph go where it goes, the shadow still lying the same way from it. A scale
+	/// below 0 mirrors it. Its edge is a pixel wide where it is stretched the least.</summary>
+	[Test]
+	[Arguments(2f)]
+	[Arguments(-2f)]
+	public void A_glyph_is_scaled_and_turned_about_its_origin_and_then_moved_with_its_outline_and_its_shadow(float across)
+	{
+		var moved = new GlyphAppearance { Offset = new Vector2(5f, -3f), Scale = new Vector2(across, 0.5f), Rotation = 90f };
 		var before = Draw(WithEffects(Text("a")));
 		var origins = new List<Vector2>();
 		var after = Draw(WithEffects(Text("a", new Transformer((in GlyphPlacement glyph, List<GlyphAppearance> all) =>
@@ -139,9 +163,10 @@ public sealed class TextTransformerTests
 			var shadow = i < 4 ? new Vector2(0.1f, 0.05f) * FontSize : Vector2.Zero;
 			var from = before[i].Position - shadow - origins[0];
 			// Clockwise, y being down: what was to the right is below
-			var to = origins[0] + new Vector2(-from.Y * 0.5f, from.X * 2f) + new Vector2(5f, -3f) + shadow;
+			var to = origins[0] + new Vector2(-from.Y * 0.5f, from.X * across) + new Vector2(5f, -3f) + shadow;
 			Vector2.Distance(after[i].Position, to).ShouldBeLessThan(1e-3f);
 			after[i].Uv.ShouldBe(before[i].Uv);
+			after[i].Custom.X.ShouldBe(before[i].Custom.X * 0.5f, 1e-3f);
 		}
 	}
 
