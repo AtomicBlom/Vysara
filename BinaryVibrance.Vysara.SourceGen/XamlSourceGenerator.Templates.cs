@@ -583,6 +583,7 @@ partial class XamlSourceGenerator
 		}
 
 		scope.Emit($"{ownerVar}.Resources ??= new global::BinaryVibrance.Vysara.ResourceDictionary();");
+		scope.ResourceOwners.Add(ownerVar);
 		foreach (var resEl in items)
 		{
 			if (resEl.Name.LocalName != "ResourceDictionary.MergedDictionaries")
@@ -609,7 +610,7 @@ partial class XamlSourceGenerator
 					EmitResourceEntry(gen, scope, ownerVar, mergedVar, entry);
 			}
 		}
-		scope.ResourceOwners.Add(ownerVar);
+
 	}
 
 	// One keyed resource into the dictionary `dictionaryExpr`: a Style, a ControlTemplate shared by the controls that name

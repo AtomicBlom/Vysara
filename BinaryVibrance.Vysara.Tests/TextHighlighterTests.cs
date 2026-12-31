@@ -361,11 +361,15 @@ public sealed class TextHighlighterTests
 	}
 
 	[Test]
-	public void A_view_can_write_one_in_xaml()
+	public void A_view_can_write_one_in_xaml_and_paint_it_with_a_brush_from_its_resources()
 	{
 		var view = new TextHighlighterView();
 		view.InitializeComponent();
 		Painted(Root(view.Root)).ShouldBe("....oo.b");
+
+		var cold = view.Root.Resources!["Cold"].ShouldBeOfType<SolidColorBrush>();
+		view.Line.TextHighlighters[1].Foreground.ShouldBeSameAs(cold);
+		view.Root.Resources["ColdMark"].ShouldBeOfType<TextHighlighter>().Foreground.ShouldBeSameAs(cold);
 	}
 
 	[Test]
