@@ -90,7 +90,7 @@ internal sealed class ShapedGlyphRun
 			// Trailing whitespace hangs past where the line is placed, so only the rest is aligned.
 			var trimmed = line.TrimEnd();
 			var placed = trimmed.Length == line.Length ? advance : shaper.Measure(trimmed, font, features);
-			Lines.Add(new ShapedLine(first, Glyphs.Count - first, advance, placed));
+			Lines.Add(new ShapedLine(first, Glyphs.Count - first, advance, placed, start, line.Length));
 			return advance;
 		}
 
@@ -117,7 +117,7 @@ internal sealed class ShapedGlyphRun
 			for (var i = first; i < Glyphs.Count; i++)
 				if (Glyphs[i].Cluster >= start + kept.Length)
 					Glyphs[i] = Glyphs[i] with { Cluster = start + Math.Max(0, kept.Length - 1) };
-			Lines.Add(new ShapedLine(first, Glyphs.Count - first, advance, advance));
+			Lines.Add(new ShapedLine(first, Glyphs.Count - first, advance, advance, start, kept.Length));
 			return advance;
 		}
 
@@ -149,6 +149,16 @@ internal readonly record struct TextFit(float WidthEm, bool Wraps, bool Trims)
 
 /// <summary>
 /// One line of a <see cref="ShapedGlyphRun"/>: <paramref name="GlyphCount"/> glyphs from <paramref name="FirstGlyph"/>, its
-/// advance width in EM, and the width alignment places, in EM: the advance less any whitespace at the line's end.
+/// advance width in EM, and the width alignment places, in EM: the advance less any whitespace at the line's end. It holds
+/// the <paramref name="Length"/> characters of the text from <paramref name="Start"/>, less what an ellipsis stands for.
 /// </summary>
-internal readonly record struct ShapedLine(int FirstGlyph, int GlyphCount, float WidthEm, float PlacedWidthEm);
+internal readonly record struct ShapedLine(int FirstGlyph, int GlyphCount, float WidthEm, float PlacedWidthEm, int Start, int Length)
+{
+	/// <summary>Where its pen starts across <paramref name="width"/>, at <paramref name="fontSize"/>.</summary>
+	public float PenStart(CompositionTextAlignment alignment, float width, float fontSize) => alignment switch
+	{
+		CompositionTextAlignment.Center => (width - PlacedWidthEm * fontSize) / 2f,
+		CompositionTextAlignment.Right => width - PlacedWidthEm * fontSize,
+		_ => 0f, // Left (Start), and Justify: wrapped lines aren't stretched
+	};
+}

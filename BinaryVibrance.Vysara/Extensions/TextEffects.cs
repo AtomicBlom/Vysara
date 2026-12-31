@@ -8,7 +8,8 @@ namespace BinaryVibrance.Vysara.Extensions;
 /// <summary>
 /// An outline and a shadow on text, set in XAML on a <see cref="TextBlock"/> as
 /// <c>vysara:TextEffects.OutlineThickness="0.08" vysara:TextEffects.OutlineBrush="Black"</c>, and
-/// <c>ShadowOffset</c>, <c>ShadowSoftness</c> and <c>ShadowBrush</c>. WinUI has neither for text. Both are drawn in the
+/// <c>ShadowOffset</c>, <c>ShadowSoftness</c> and <c>ShadowBrush</c>, and a <c>Transformer</c> that draws each letter in a way
+/// of its own (<see cref="TextTransformer"/>). WinUI has none of them for text. The outline and the shadow are drawn in the
 /// text's own draw from the font atlas's true-distance channel, and sized in EM, so they scale with the font size.
 /// <para>
 /// The outline is the glyphs grown by its thickness. The shadow is the glyphs moved by its offset, their edge fading
@@ -69,6 +70,11 @@ public sealed class TextEffects : DependencyObject
 		DependencyProperty.RegisterAttached("ShadowBrush",
 			new PropertyMetadata<TextBlock, Brush?> { Validate = static (_, brush) => ValidateBrush(brush), PropertyChanged = static (text, old, @new) => text.OnTextEffectBrushChanged(old, @new) });
 
+	/// <summary>Says how each letter is drawn, once the text has been laid out. Null by default: as it was laid out.</summary>
+	public static readonly DependencyProperty<TextBlock, TextTransformer?> TransformerProperty =
+		DependencyProperty.RegisterAttached("Transformer",
+			new PropertyMetadata<TextBlock, TextTransformer?> { PropertyChanged = static (text, old, @new) => text.OnTextTransformerChanged(old, @new) });
+
 	public static void SetOutlineThickness(TextBlock element, float value) => element.SetValue(OutlineThicknessProperty, value);
 	public static float GetOutlineThickness(TextBlock element) => element.GetValue(OutlineThicknessProperty);
 
@@ -83,6 +89,21 @@ public sealed class TextEffects : DependencyObject
 
 	public static void SetShadowBrush(TextBlock element, Brush? value) => element.SetValue(ShadowBrushProperty, value);
 	public static Brush? GetShadowBrush(TextBlock element) => element.GetValue(ShadowBrushProperty);
+
+	public static void SetTransformer(TextBlock element, TextTransformer? value) => element.SetValue(TransformerProperty, value);
+	public static TextTransformer? GetTransformer(TextBlock element) => element.GetValue(TransformerProperty);
+
+	/// <summary>
+	/// Where the character at <paramref name="index"/> of <paramref name="text"/>'s text is laid out, in its own units from its
+	/// top left corner: as wide as the character advances, and as tall as its line. So something can be put beside a letter,
+	/// such as a pen where the writing has got to. It is where the letter lies before a <see cref="TextTransformer"/> moves it.
+	/// <para>
+	/// The index after the last character gives the end of the text, with no width, and so does a character that an ellipsis
+	/// stands for, the end of what its line keeps. The text is wrapped to the width it was last measured at.
+	/// </para>
+	/// </summary>
+	/// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative, or past the end of the text.</exception>
+	public static Rect GetCharacterRect(TextBlock text, int index) => text.CharacterRect(index);
 
 	// Only the value itself is checked where it is set: what the font's field can hold depends on the font and the size
 	// the text is drawn at, which the emitter clamps to.

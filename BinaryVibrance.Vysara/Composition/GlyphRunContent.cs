@@ -12,6 +12,7 @@ namespace BinaryVibrance.Vysara.Composition;
 /// space layout gave it. <see cref="FontSize"/> is in the visual's own units, as an element's layout is (DIPs); the
 /// transforms above it, the root's DIP→pixel scale included, take it to the surface. <see cref="Brush"/> colours the
 /// glyphs, a gradient measured over <see cref="Size"/>, but for those that <see cref="Highlights"/> give a paint of their own.
+/// A <see cref="Transformer"/> says how each is then drawn.
 /// The text breaks into lines at its line breaks, each placed across <see cref="Size"/>'s width by <see cref="TextAlignment"/>.
 /// <para>
 /// A run can carry two effects drawn from the atlas's true-distance channel, both sized in EM so they scale with the
@@ -61,12 +62,7 @@ public sealed class GlyphRunContent(string text, float fontSize, CompositionBrus
 	public CompositionTextAlignment TextAlignment { get; set => Change(ref field, value); } = CompositionTextAlignment.Left;
 
 	/// <summary>Where <paramref name="line"/>'s pen starts across <see cref="Size"/>'s width, in the visual's units.</summary>
-	internal float LineStart(in ShapedLine line) => TextAlignment switch
-	{
-		CompositionTextAlignment.Center => (Size.X - line.PlacedWidthEm * FontSize) / 2f,
-		CompositionTextAlignment.Right => Size.X - line.PlacedWidthEm * FontSize,
-		_ => 0f, // Left (Start), and Justify: wrapped lines aren't stretched
-	};
+	internal float LineStart(in ShapedLine line) => line.PenStart(TextAlignment, Size.X, FontSize);
 
 	/// <summary>How far the outline reaches past the glyphs' edges, in EM. 0, the default, draws no outline.</summary>
 	public float OutlineThickness { get; set => Change(ref field, value); }
@@ -88,6 +84,10 @@ public sealed class GlyphRunContent(string text, float fontSize, CompositionBrus
 
 	/// <summary>Whether the run draws an outline or a shadow.</summary>
 	internal bool HasEffects => (OutlineBrush is not null && OutlineThickness > 0f) || ShadowBrush is not null;
+
+	/// <summary>Whether what it draws can lie over itself, so that a fade has to apply to all of it at once: an effect under
+	/// the glyphs, or a glyph drawn more than once.</summary>
+	internal bool CanOverlap => HasEffects || Transformer is not null;
 
 	/// <summary>Whether the outline was last drawn clamped: what the field holds past the edge's own ramp depends on the size
 	/// the glyphs land at on the surface, so the draw list records it as it draws the outline, for <see cref="Describe"/>.
@@ -115,6 +115,14 @@ public sealed class GlyphRunContent(string text, float fontSize, CompositionBrus
 		Font = font;
 		Features = features;
 	}
+
+	/// <summary>Says how each glyph is drawn, or null, the default, for all of them as they were laid out. A change inside it
+	/// is told with <see cref="InvalidateTransformer"/>.</summary>
+	public IGlyphTransformer? Transformer { get; set => Change(ref field, value); }
+
+	/// <summary>Advance <see cref="VisualContent.Version"/>, as <see cref="Transformer"/> would now say something else. The run
+	/// stays shaped as it was.</summary>
+	public void InvalidateTransformer() => Advance();
 
 	private readonly List<GlyphHighlight> _highlights = [];
 
@@ -202,6 +210,8 @@ public sealed class GlyphRunContent(string text, float fontSize, CompositionBrus
 			sb.Append(CultureInfo.InvariantCulture, $" highlight={highlight.Start}..{highlight.End}");
 			highlight.Brush?.Describe(sb);
 		}
+		if (Transformer is { } transformer)
+			sb.Append(CultureInfo.InvariantCulture, $" transformer={transformer.GetType().Name}");
 		if (OutlineBrush is { } outline && OutlineThickness > 0f)
 		{
 			sb.Append(CultureInfo.InvariantCulture, $" outline={OutlineThickness:0.###}");

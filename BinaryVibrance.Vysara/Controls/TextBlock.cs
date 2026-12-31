@@ -147,10 +147,15 @@ public sealed class TextBlock : FrameworkElement
 		Listen(Foreground, attached);
 		Listen(TextEffects.GetOutlineBrush(this), attached);
 		Listen(TextEffects.GetShadowBrush(this), attached);
+		Listen(TextEffects.GetTransformer(this), attached);
 		_highlighters?.Listen(attached);
-		// A root brings its font: one moved between roots measures again with the new root's.
 		if (attached)
+		{
+			// A root brings its font: one moved between roots measures again with the new root's.
 			InvalidateMeasure();
+			// The transformer may have changed while this wasn't listening
+			_glyphRun?.InvalidateTransformer();
+		}
 		base.OnLiveTreeChanged(attached);
 	}
 
@@ -165,6 +170,7 @@ public sealed class TextBlock : FrameworkElement
 		content.TextAlignment = TextAlignment.ToComposition();
 		content.Fit = _fit;
 		content.UpdateHighlights(_highlighters is null ? default : _highlighters.Resolve(text.Length));
+		content.Transformer = TextEffects.GetTransformer(this);
 		content.UpdateEffects(TextEffects.GetOutlineThickness(this), TextEffects.GetOutlineBrush(this)?.CompositionBrush,
 			TextEffects.GetShadowOffset(this).ToVector2(), TextEffects.GetShadowSoftness(this), TextEffects.GetShadowBrush(this)?.CompositionBrush);
 		// The run draws from the shaping its measure made, rather than shaping the same text again.
@@ -179,6 +185,47 @@ public sealed class TextBlock : FrameworkElement
 	/// <summary>A <see cref="TextEffects"/> brush changed: move the listener and repaint in place.</summary>
 	internal void OnTextEffectBrushChanged(Brush? old, Brush? @new) => OnBrushChanged(old, @new);
 
+	/// <summary>The <see cref="TextEffects"/> transformer changed: move the listener and repaint in place.</summary>
+	internal void OnTextTransformerChanged(TextTransformer? old, TextTransformer? @new)
+	{
+		if (AttachedRoot is not null)
+		{
+			Listen(old, false);
+			Listen(@new, true);
+		}
+		InvalidateContent();
+	}
+
+	private void Listen(TextTransformer? transformer, bool listen)
+	{
+		if (listen)
+			transformer?.AddListener(this);
+		else
+			transformer?.RemoveListener(this);
+	}
+
+	/// <summary>Where the character at <paramref name="index"/> is laid out (<see cref="TextEffects.GetCharacterRect"/>).</summary>
+	internal Rect CharacterRect(int index)
+	{
+		var (text, font, features) = (Text, TextFont, Typography.FeaturesOf(this));
+		ArgumentOutOfRangeException.ThrowIfNegative(index);
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(index, text.Length);
+
+		var lines = Shaped(text, font, features).Lines;
+		var l = lines.Count - 1;
+		while (l > 0 && lines[l].Start > index)
+			l--;
+		var line = lines[l];
+		// What an ellipsis stands for, and a line's own break, lie at the end of what is kept
+		var before = Math.Min(index - line.Start, line.Length);
+		var left = Measured(before);
+		var right = before < line.Length ? Measured(before + (char.IsSurrogatePair(text, line.Start + before) ? 2 : 1)) : left;
+		var lineHeight = font.LineHeight * FontSize;
+		return new Rect(line.PenStart(TextAlignment.ToComposition(), LayoutRect.Width, FontSize) + left, l * lineHeight, right - left, lineHeight);
+
+		float Measured(int length) => length == 0 ? 0f : font.Shaper.Measure(text.AsSpan(line.Start, length), font, features) * FontSize;
+	}
+
 	/// <summary>A highlighter was added, removed or replaced: repaint in place, with no layout or shaping.</summary>
 	internal void OnHighlightersChanged() => InvalidateContent();
 
@@ -186,6 +233,11 @@ public sealed class TextBlock : FrameworkElement
 	{
 		if (source is TextHighlighter)
 			InvalidateContent();
+		else if (source is TextTransformer)
+		{
+			_glyphRun?.InvalidateTransformer();
+			InvalidateContent();
+		}
 		else
 			base.OnSubPropertyChanged(source);
 	}
