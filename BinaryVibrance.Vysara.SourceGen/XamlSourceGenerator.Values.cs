@@ -357,7 +357,7 @@ partial class XamlSourceGenerator
 	// A markup extension that stands for a value of `targetType`. Returns false when `inner` is not one of these (the
 	// caller handles bindings); otherwise true, with `code` null if it was reported as not fitting the target.
 	// `ownerVar` is the element a resource lookup starts from.
-	private static bool TryMarkupValue(Gen gen, Scope scope, XAttribute attr, string ownerVar, string inner, ITypeSymbol targetType, string propertyName, out string? code)
+	private static bool TryMarkupValue(Gen gen, Scope scope, XAttribute attr, string? ownerVar, string inner, ITypeSymbol targetType, string propertyName, out string? code)
 	{
 		code = null;
 		if (TryParseStaticResource(inner, out var key))
@@ -401,16 +401,15 @@ partial class XamlSourceGenerator
 	// A {StaticResource key} lookup made while the tree is being built. No element is parented until its subtree is done,
 	// so `fromVar`'s own Parent chain does not reach the markup ancestors yet: the lookup asks `fromVar`, then each markup
 	// ancestor whose resources are already emitted, innermost first. Each FindResource also walks that element's runtime
-	// Parent chain, which is how a template reaches the resources above the control it templates.
-	private static string ResourceLookup(Scope scope, string fromVar, string key)
+	// Parent chain, which is how a template reaches the resources above the control it templates. Null for `fromVar` is an
+	// object that is no element (a brush's stop, a TextHighlighter), which has no resources and no parent of its own.
+	private static string ResourceLookup(Scope scope, string? fromVar, string key)
 	{
-		var sb = new StringBuilder($"{fromVar}.FindResource({Quote(key)})");
-		for (var i = scope.ResourceOwners.Count - 1; i >= 0; i--)
-		{
-			if (scope.ResourceOwners[i] != fromVar)
-				sb.Append($" ?? {scope.ResourceOwners[i]}.FindResource({Quote(key)})");
-		}
-		return sb.ToString();
+		var owners = scope.ResourceOwners.AsEnumerable().Reverse().Where(owner => owner != fromVar);
+		if (fromVar is not null)
+			owners = owners.Prepend(fromVar);
+		var lookup = string.Join(" ?? ", owners.Select(owner => $"{owner}.FindResource({Quote(key)})"));
+		return lookup.Length > 0 ? lookup : "(object?)null";
 	}
 
 	// "Owner.Member", "prefix:Owner.Member" or "Namespace.Owner.Member" → a static field, property or enum member that

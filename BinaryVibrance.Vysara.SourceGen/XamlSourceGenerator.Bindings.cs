@@ -69,7 +69,7 @@ partial class XamlSourceGenerator
 		bind.TargetNullValue = targetNullCode;
 		if (scope.IsControlTemplate)
 			ResolveTemplateRung(gen, attr, targetType, prop, bind);
-		AddBind(gen, scope, targetVar, bind, rootExpr);
+		AddBind(gen, scope, attr, targetVar, targetType, bind, rootExpr);
 	}
 
 	// Where a resolved binding goes: on the page, among the page's bindings; in a template, assigned once in the factory
@@ -79,14 +79,23 @@ partial class XamlSourceGenerator
 	// {StaticResource}) finds the elements declared below it unset, and one built before the page's constructor has
 	// finished finds what the constructor sets after InitializeComponent unset, and would keep what it found. `rootExpr`
 	// reaches the template's root in the factory.
-	private static void AddBind(Gen gen, Scope scope, string targetVar, Bind bind, string rootExpr)
+	private static void AddBind(Gen gen, Scope scope, XAttribute attr, string targetVar, INamedTypeSymbol targetType, Bind bind, string rootExpr)
 	{
-		if (!scope.IsTemplate)
-			gen.Bindings.Add(bind);
-		else if (bind.OneWay || bind.Tracked.Any(static p => p.FromPage))
-			scope.TemplateBindings.Add(bind);
-		else
+		if (scope.IsTemplate && !bind.OneWay && !bind.Tracked.Any(static p => p.FromPage))
 			scope.Emit(AssignStatement(bind, rootExpr, targetVar, scope.PageExpr));
+		else if (!ReportIfCopied(gen, attr, targetType))
+			(scope.IsTemplate ? scope.TemplateBindings : gen.Bindings).Add(bind);
+	}
+
+	// A struct is copied into what holds it as the tree is built (a TextRange into its highlighter's Ranges), so what a
+	// binding sets on it any later is set on a copy that nothing reads. Returns whether `targetType` is one, reported.
+	private static bool ReportIfCopied(Gen gen, XAttribute attr, INamedTypeSymbol targetType)
+	{
+		if (!targetType.IsValueType)
+			return false;
+		gen.Report(OutsideSubset, attr, $"Binding {targetType.Name}.{attr.Name.LocalName} with {attr.Value.Trim()}",
+			$" (a {targetType.Name} is a struct, copied into what holds it before the binding sets it, so the value would never be seen; write it in the markup, or set it in code)");
+		return true;
 	}
 
 	// Fills in `path`'s DependencyProperties: for each member read from a DependencyObject that declares a dependency

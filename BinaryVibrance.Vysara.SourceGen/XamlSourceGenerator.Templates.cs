@@ -529,6 +529,9 @@ partial class XamlSourceGenerator
 	// A {TemplateBinding source} wire: the templated control's property flows OneWay into a template part's property.
 	private static void EmitTemplateBinding(Gen gen, Scope scope, XAttribute attr, string targetVar, INamedTypeSymbol targetType, IPropertySymbol prop, string sourceProp)
 	{
+		if (ReportIfCopied(gen, attr, targetType))
+			return;
+
 		// Content is a CLR property, not a dependency property: its template binding is the control's own, dropped with the
 		// template as the others are.
 		if (sourceProp == "Content")
@@ -580,6 +583,7 @@ partial class XamlSourceGenerator
 		}
 
 		scope.Emit($"{ownerVar}.Resources ??= new global::BinaryVibrance.Vysara.ResourceDictionary();");
+		scope.ResourceOwners.Add(ownerVar);
 		foreach (var resEl in items)
 		{
 			if (resEl.Name.LocalName != "ResourceDictionary.MergedDictionaries")
@@ -606,7 +610,7 @@ partial class XamlSourceGenerator
 					EmitResourceEntry(gen, scope, ownerVar, mergedVar, entry);
 			}
 		}
-		scope.ResourceOwners.Add(ownerVar);
+
 	}
 
 	// One keyed resource into the dictionary `dictionaryExpr`: a Style, a ControlTemplate shared by the controls that name

@@ -7,5 +7,6 @@ namespace BinaryVibrance.Vysara.Composition;
 /// </summary>
 /// <param name="Start">The index of its first character in the run's text.</param>
 /// <param name="End">The index after its last.</param>
-/// <param name="Brush">What paints its glyphs, a gradient measured over the run's box, or null to draw none of them.</param>
+/// <param name="Brush">What paints its glyphs, a gradient measured over the run's box, or null to draw none of them. Changes
+/// inside the brush are versioned by the brush, not by the run.</param>
 public readonly record struct GlyphHighlight(int Start, int End, CompositionBrush? Brush);

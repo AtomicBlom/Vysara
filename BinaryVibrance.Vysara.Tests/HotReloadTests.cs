@@ -225,6 +225,30 @@ public sealed class HotReloadTests
 	}
 
 	[Test]
+	public void Rebuild_gives_the_text_the_highlighters_of_the_new_tree()
+	{
+		try
+		{
+			var host = FreshHost();
+			var view = new Sample.TextHighlighterView();
+			view.InitializeComponent();
+			Show(host, view.Root);
+			var old = view.Mark;
+			old.ListenerCount.ShouldBe(1);
+
+			Reload(host, [typeof(Sample.TextHighlighterView)]);
+			view.Mark.ShouldNotBeSameAs(old);
+			(old.ListenerCount, view.Mark.ListenerCount).ShouldBe((0, 1));
+			view.Line.Visual.Dump().ShouldContain(" highlight=5..7");
+		}
+		finally
+		{
+			HotReload.Enabled = false;
+			HotReload.Reset();
+		}
+	}
+
+	[Test]
 	public void Tracking_is_inert_when_disabled()
 	{
 		HotReload.Reset();

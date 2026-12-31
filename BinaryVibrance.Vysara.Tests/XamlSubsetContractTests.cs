@@ -77,6 +77,11 @@ public sealed class XamlSubsetContractTests
 		</ContentControl>
 		""";
 
+	// A text with one highlighter over `ranges`.
+	private static string Highlighted(string ranges, string foreground = "Orange") => $"""
+		<TextBlock Text="hi"><TextBlock.TextHighlighters><TextHighlighter Foreground="{foreground}"><TextHighlighter.Ranges>{ranges}</TextHighlighter.Ranges></TextHighlighter></TextBlock.TextHighlighters></TextBlock>
+		""";
+
 	// The contract's In forms.
 	private static readonly (string Form, string Body)[] InForms =
 	[
@@ -153,6 +158,9 @@ public sealed class XamlSubsetContractTests
 		("the runtime's vysara: extensions","""<Border vysara:Clipping.ClipToBounds="True" /><ScrollViewer vysara:Scrolling.WheelScrollAmount="64" /><ItemsControl><ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel vysara:Virtualization.RowHeight="32" /></ItemsPanelTemplate></ItemsControl.ItemsPanel></ItemsControl><Path Data="M 0,0 L 10,0" Stroke="Red" vysara:StrokeTrim.Start="0.1" vysara:StrokeTrim.End="0.9" vysara:StrokeTrim.Offset="0.2" vysara:StrokeBrushMapping.Mode="AlongLength" />"""),
 		("Typography.NumeralAlignment", """<TextBlock Text="12" Typography.NumeralAlignment="Tabular" />"""),
 		("TextBlock.TextHighlighters", """<TextBlock Text="your own warmth"><TextBlock.TextHighlighters><TextHighlighter Foreground="Orange"><TextHighlighter.Ranges><TextRange StartIndex="9" Length="6" /></TextHighlighter.Ranges></TextHighlighter></TextBlock.TextHighlighters></TextBlock>"""),
+		("{StaticResource} on an object that is no element: from the markup above it, from the dictionary it is in, in a template", """<StackPanel.Resources><SolidColorBrush x:Key="Warm" Color="Orange" /><TextHighlighter x:Key="Mark" Foreground="{StaticResource Warm}" /></StackPanel.Resources>""" + Highlighted("""<TextRange Length="1" />""", "{StaticResource Warm}") + """<ContentControl><ContentControl.Template><ControlTemplate TargetType="ContentControl">""" + Highlighted("""<TextRange Length="1" />""", "{StaticResource Warm}") + """</ControlTemplate></ContentControl.Template></ContentControl>"""),
+		("{StaticResource} on an object that is no element, with no resources above it", Highlighted("""<TextRange Length="1" />""", "{StaticResource Warm}")),
+		("{x:Bind} on a TextHighlighter, and OneTime on a TextRange of a DataTemplate", """<ItemsControl ItemsSource="{x:Bind Rows}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="local:Row">""" + Highlighted("""<TextRange StartIndex="{x:Bind Title.Length}" Length="1" />""", "{x:Bind Tint, Mode=OneWay}") + """</DataTemplate></ItemsControl.ItemTemplate></ItemsControl>"""),
 		("ScrollViewer's scroll bar visibilities and scroll modes", """<ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled" VerticalScrollMode="Auto" />"""),
 		("Width and Height Auto, as a value and as an animation's key", """<Border Width="Auto" Height="Auto" />""" + States("""<ObjectAnimationUsingKeyFrames Storyboard.TargetName="Box" Storyboard.TargetProperty="(FrameworkElement.Width)"><DiscreteObjectKeyFrame KeyTime="0" Value="Auto" /></ObjectAnimationUsingKeyFrames>""")),
 		("durations in WinUI's grammar", States("""<DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="Opacity" To="0.5" Duration="0:0:0.25" BeginTime="00:00:01.5" /><DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="(Canvas.Left)" To="5" Duration="0" /><DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="(Canvas.Top)" To="5" Duration="1.02:03" BeginTime="0:00" />""")),
@@ -211,6 +219,11 @@ public sealed class XamlSubsetContractTests
 		("a property with no public setter, as in WinUI", """<ScrollViewer ExtentHeight="200" />""", "VYSARA004"),
 		("a property whose setter the generated class can't reach", """<local:Plate Locked="1" />""", "VYSARA025"),
 		("a property with an init-only setter", """<local:Plate><local:Plate.Depth>1</local:Plate.Depth></local:Plate>""", "VYSARA025"),
+		("an {x:Bind} on a TextRange, a value the ranges copied before the binding is read", Highlighted("""<TextRange StartIndex="{x:Bind ViewModel.Child.Name.Length}" Length="1" />"""), "VYSARA025"),
+		("a OneWay {x:Bind} on a TextRange in a DataTemplate", """<ItemsControl><ItemsControl.ItemTemplate><DataTemplate x:DataType="local:Item">""" + Highlighted("""<TextRange StartIndex="{x:Bind Title.Length, Mode=OneWay}" Length="1" />""") + """</DataTemplate></ItemsControl.ItemTemplate></ItemsControl>""", "VYSARA025"),
+		("a {TemplateBinding} on a TextRange", """<ContentControl><ContentControl.Template><ControlTemplate TargetType="ContentControl">""" + Highlighted("""<TextRange StartIndex="{TemplateBinding TabIndex}" Length="1" />""") + """</ControlTemplate></ContentControl.Template></ContentControl>""", "VYSARA025"),
+		("an animation's path to a TextHighlighter through its text block", Highlighted("""<TextRange Length="1" />""").Replace("<TextBlock Text", "<TextBlock x:Name=\"Line\" Text") + States("""<ColorAnimation Storyboard.TargetName="Line" Storyboard.TargetProperty="(TextBlock.TextHighlighters)[0].(TextHighlighter.Foreground).(SolidColorBrush.Color)" To="Blue" />"""), "VYSARA021"),
+		("a TextHighlighter's Background, which Vysara does not paint", """<TextBlock Text="hi"><TextBlock.TextHighlighters><TextHighlighter Background="Red" /></TextBlock.TextHighlighters></TextBlock>""", "VYSARA004"),
 		("a composition type, which the default namespace does not map", """<StackPanel><CompositionColorBrush /></StackPanel>""", "VYSARA003"),
 		("Mode=OneWay through an element's member that is no dependency property, which WinUI's x:Bind reads once", """<ScrollViewer x:Name="Scroller" /><Border Width="{x:Bind Scroller.VerticalOffset, Mode=OneWay}" />""", "VYSARA025"),
 		("an element named Bindings in a view with {x:Bind}s, the name WinUI's gives the member holding them", """<TextBlock x:Name="Bindings" Text="{x:Bind ViewModel.Caption}" />""", "VYSARA032"),
@@ -310,6 +323,7 @@ public sealed class XamlSubsetContractTests
 				public float Level { get; set; }
 				public System.Collections.Generic.List<Row> Children { get; } = new();
 				public string Describe() => Title;
+				public BinaryVibrance.Vysara.Media.Brush? Tint { get; set; }
 				public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 			}
 			public static class Fmt

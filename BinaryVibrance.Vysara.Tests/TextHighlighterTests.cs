@@ -1,4 +1,5 @@
 using System.Numerics;
+using BinaryVibrance.Vysara.Animation;
 using BinaryVibrance.Vysara.Composition;
 using BinaryVibrance.Vysara.Controls;
 using BinaryVibrance.Vysara.Documents;
@@ -361,11 +362,127 @@ public sealed class TextHighlighterTests
 	}
 
 	[Test]
-	public void A_view_can_write_one_in_xaml()
+	public void A_view_can_write_one_in_xaml_and_paint_it_with_a_brush_from_its_resources()
 	{
 		var view = new TextHighlighterView();
 		view.InitializeComponent();
 		Painted(Root(view.Root)).ShouldBe("....oo.b");
+
+		var cold = view.Root.Resources!["Cold"].ShouldBeOfType<SolidColorBrush>();
+		view.Line.TextHighlighters[1].Foreground.ShouldBeSameAs(cold);
+		view.Root.Resources["ColdMark"].ShouldBeOfType<TextHighlighter>().Foreground.ShouldBeSameAs(cold);
+	}
+
+	/// <summary>The clock alone moves here, so nothing but the animation can have painted.</summary>
+	[Test]
+	public void A_storyboard_on_a_named_one_repaints_with_no_layout_or_allocation()
+	{
+		var view = new TextHighlighterView();
+		view.InitializeComponent();
+		var host = new UIHost();
+		host.CreateRoot(UILayer.Default).Root.Content = view.Root;
+		host.Tick(0, 0f, new Vector2(Width, Height));
+		host.Render();
+		VisualStateManager.GoToState(view.Host, "Cooled", useTransitions: true).ShouldBeTrue();
+
+		for (var i = 0; i < 4; i++)
+		{
+			var before = host.DrawLists[0].Data.Vertices.ToArray();
+			Frame();
+			view.Line.MeasureDirty.ShouldBeFalse();
+			view.Line.ArrangeDirty.ShouldBeFalse();
+			host.DrawLists[0].Data.Vertices.ToArray().ShouldNotBe(before);
+		}
+		Allocations.ShouldAllocateNothing(Frame);
+
+		void Frame()
+		{
+			host.Clock.Advance(0.05);
+			host.Render();
+		}
+	}
+
+	/// <summary>A whole faded once: the letters of a range no more or less than the rest, over an outline or not.</summary>
+	[Test]
+	[Arguments(false, false)]
+	[Arguments(true, false)]
+	[Arguments(false, true)]
+	[Arguments(true, true)]
+	public void Faded_text_is_the_picture_of_the_whole_text_faded(bool isGradient, bool isOutlined)
+	{
+		var (whole, faded) = (Rasterize(1f), Rasterize(0.5f));
+		var isInked = false;
+		for (var y = 0; y < Height; y++)
+		{
+			for (var x = 0; x < Width; x++)
+			{
+				Vector4.Distance(whole.ReadLinear(x, y) * 0.5f, faded.ReadLinear(x, y)).ShouldBeLessThan(1e-3f);
+				isInked |= whole.ReadLinear(x, y).W > 0.9f;
+			}
+		}
+		isInked.ShouldBeTrue();
+
+		SoftwareRasterizer Rasterize(float opacity)
+		{
+			var text = Text("warmth", new TextHighlighter { Foreground = isGradient ? Gradient() : new SolidColorBrush(Orange), Ranges = { new TextRange(1, 3) } });
+			text.Opacity = opacity;
+			if (isOutlined)
+			{
+				TextEffects.SetOutlineThickness(text, 0.08f);
+				TextEffects.SetOutlineBrush(text, new SolidColorBrush(Blue));
+			}
+			var root = Root(text);
+			root.LayoutPass(new Size(Width, Height));
+			var rasterizer = new SoftwareRasterizer(Width, Height);
+			rasterizer.Render(root.Render());
+			return rasterizer;
+		}
+	}
+
+	[Test]
+	public void Typing_a_line_out_while_its_ranges_and_brushes_change_allocates_nothing()
+	{
+		var typed = Enumerable.Range(0, Line.Length + 1).Select(static length => Line[..length]).ToArray();
+		var solid = new SolidColorBrush(Orange);
+		var (gradient, moving) = (new TextHighlighter { Foreground = Gradient(), Ranges = { Warmth } }, new TextHighlighter { Foreground = solid, Ranges = { new TextRange(0, 3) } });
+		var text = Text("", gradient, moving);
+		var host = new UIHost();
+		host.CreateRoot(UILayer.Default).Root.Content = text;
+		TypeOut();
+		Allocations.ShouldAllocateNothing(TypeOut);
+
+		void TypeOut()
+		{
+			for (var i = 0; i < typed.Length; i++)
+			{
+				text.Text = typed[i];
+				moving.Ranges[0] = new TextRange(i % 7, 3);
+				solid.Color = i % 2 == 0 ? Orange : Blue;
+				gradient.Foreground!.Opacity = i % 2 == 0 ? 1f : 0.5f;
+				host.Tick(1.0 / 60.0, 0f, new Vector2(Width, Height));
+				host.Render();
+			}
+		}
+	}
+
+	/// <summary>What a compositor of another engine reads to see that a run changed.</summary>
+	[Test]
+	public void A_runs_version_moves_with_every_change_to_its_highlights_and_with_nothing_else()
+	{
+		var run = new GlyphRunContent("abcd", 24f, new CompositionColorBrush(White));
+		var (brush, other) = (new CompositionColorBrush(Orange), new CompositionColorBrush(Orange));
+		foreach (var highlights in (GlyphHighlight[][])[
+			[new(0, 2, brush)], [new(0, 3, brush)], [new(1, 3, brush)], [new(1, 3, other)], [new(1, 3, null)], [new(1, 3, null), new(3, 4, brush)], []])
+		{
+			var version = run.Version;
+			run.UpdateHighlights(highlights);
+			run.Version.ShouldNotBe(version);
+			run.Highlights.ShouldBe(highlights);
+
+			version = run.Version;
+			run.UpdateHighlights([.. highlights]);
+			run.Version.ShouldBe(version);
+		}
 	}
 
 	[Test]
@@ -375,12 +492,10 @@ public sealed class TextHighlighterTests
 		var brush = new CompositionColorBrush(Orange);
 		run.UpdateHighlights([new GlyphHighlight(0, 2, brush), new GlyphHighlight(2, 3, null)]);
 		var version = run.Version;
-		run.UpdateHighlights([new GlyphHighlight(0, 2, brush), new GlyphHighlight(2, 3, null)]);
-		run.Version.ShouldBe(version);
 
 		Should.Throw<ArgumentException>(() => run.UpdateHighlights([new GlyphHighlight(0, 2, brush), new GlyphHighlight(1, 3, brush)]));
 		Should.Throw<ArgumentException>(() => run.UpdateHighlights([new GlyphHighlight(2, 2, brush)]));
 		Should.Throw<ArgumentException>(() => run.UpdateHighlights([new GlyphHighlight(-1, 2, brush)]));
-		run.Highlights.Count.ShouldBe(2);
+		(run.Highlights.Count, run.Version).ShouldBe((2, version));
 	}
 }
