@@ -320,6 +320,7 @@ public sealed class VisualStateSetterTests
 				public static readonly DependencyProperty<V, float> DepthProperty = DependencyProperty.RegisterAttached<V, float>("Depth", new PropertyMetadata<V, float>());
 				public static void SetDepth(V view, float value) => view.SetValue(DepthProperty, value);
 				public static readonly DependencyProperty<V, float> ReachProperty = DependencyProperty.Register<V, float>("Reach", new PropertyMetadata<V, float>());
+				public static readonly DependencyProperty<V, Brush> FillProperty = DependencyProperty.Register<V, Brush>("Fill", new PropertyMetadata<V, Brush>());
 			}
 			public sealed class Badge : ContentControl
 			{
@@ -369,6 +370,7 @@ public sealed class VisualStateSetterTests
 	[Arguments("Plain", "(local:Badge.Count)", "'Badge.Count' does not apply to a ContentControl")]
 	[Arguments("Plain", "(local:V.Reach)", "'V.Reach' does not apply to a ContentControl")]
 	[Arguments("Me", "(local:Badge.Count)", "'Badge.Count' does not apply to a ContentControl")]
+	[Arguments("Plain", "Reach", "'ContentControl' has no dependency property 'Reach'")]
 	public void A_property_of_a_type_derived_from_the_elements_is_VYSARA021_at_its_line(string element, string path, string why)
 	{
 		foreach (var codeBehind in CodeBehinds)
@@ -384,12 +386,16 @@ public sealed class VisualStateSetterTests
 	}
 
 	/// <summary>The view's class, which its markup derives from the root's type, takes its own properties and the attached
-	/// ones that take it, and an object a property holds may be of a more derived type than the property's.</summary>
+	/// ones that take it, named alone or through the class, and an object a property holds may be of a more derived type than
+	/// the property's.</summary>
 	[Test]
 	[Arguments("Me", "(local:V.Depth)")]
 	[Arguments("Mark", "(local:Badge.Level)")]
 	[Arguments("Box", "(Border.Background).(local:Tint.Amount)")]
 	[Arguments("Me", "(local:V.Reach)")]
+	[Arguments("Me", "Reach")]
+	[Arguments("Me", "Fill.(local:Tint.Amount)")]
+	[Arguments("Me", "Opacity")]
 	[Arguments("Me", "(UIElement.Opacity)")]
 	[Arguments("Mark", "(local:Badge.Count)")]
 	[Arguments("Box", "(UIElement.RenderTransform).(TranslateTransform.X)")]
@@ -403,6 +409,23 @@ public sealed class VisualStateSetterTests
 				XamlGeneratorHarness.Run(xaml, codeBehind).Diagnostics.ShouldBeEmpty();
 				XamlGeneratorHarness.CompileErrors(xaml, codeBehind).ShouldBeEmpty();
 			}
+		}
+	}
+
+	/// <summary>A colour animation aimed at a brush property of the view is told a path that works: through the root's type for
+	/// a property that type has, and as the markup names it for one that only the view's own class has.</summary>
+	[Test]
+	[Arguments("Background", "'(ContentControl.Background).(SolidColorBrush.Color)'")]
+	[Arguments("Fill", "'Fill.(SolidColorBrush.Color)'")]
+	public void The_path_suggested_for_a_brush_of_the_view_resolves(string property, string suggested)
+	{
+		static string Coloured(string path) => NamedView($"""<Storyboard><ColorAnimation Storyboard.TargetName="Me" Storyboard.TargetProperty="{path}" To="Red" /></Storyboard>""");
+		foreach (var codeBehind in CodeBehinds)
+		{
+			var diagnostic = XamlGeneratorHarness.Run(Coloured(property), codeBehind).Diagnostics.ShouldHaveSingleItem();
+			diagnostic.Id.ShouldBe("VYSARA023");
+			diagnostic.GetMessage().ShouldContain(suggested);
+			XamlGeneratorHarness.Run(Coloured(suggested.Trim('\'')), codeBehind).Diagnostics.ShouldBeEmpty();
 		}
 	}
 }
