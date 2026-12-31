@@ -489,9 +489,10 @@ partial class XamlSourceGenerator
 
 	// Whether `type` may be another view, or derive from one, whose base the generator can't see. A view's class is partial,
 	// since the generator writes the other half of it.
-	private static bool MayBeView(Gen gen, INamedTypeSymbol type) =>
-		WithUnseenBase(gen, type) is { } view
-			&& view.DeclaringSyntaxReferences.Any(r => r.GetSyntax(gen.Ct) is TypeDeclarationSyntax declaration && declaration.Modifiers.Any(SyntaxKind.PartialKeyword));
+	private static bool MayBeView(Gen gen, INamedTypeSymbol type) => WithUnseenBase(gen, type) is { } view && IsPartial(view, gen.Ct);
+
+	private static bool IsPartial(INamedTypeSymbol type, CancellationToken ct) =>
+		type.DeclaringSyntaxReferences.Any(r => r.GetSyntax(ct) is TypeDeclarationSyntax declaration && declaration.Modifiers.Any(SyntaxKind.PartialKeyword));
 
 	// The resources with `key` that an element's <X.Resources> writes, those of its merged dictionaries included, in order.
 	private static IEnumerable<XElement> WrittenResources(XElement element, string key)

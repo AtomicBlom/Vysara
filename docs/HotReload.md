@@ -124,8 +124,8 @@ new one. Set them on the root in the view's own XAML, or have the view re-apply 
 A composition view can only be put in its place by code: its class is not a `UIElement`, so XAML can't nest it. To
 nest a view in XAML, give it an unsealed root (a `ContentControl`) and name that base in the code-behind too
 (`partial class StatsPanel : ContentControl`). The generator reading the outer view's XAML sees only the hand-written
-half of the inner view, so without the base an attribute on `<local:StatsPanel>` (a `Margin`, a `Grid.Row`) is
-VYSARA004.
+half of the inner view, so without the base `<local:StatsPanel>` in a panel is VYSARA026, and an attribute on it (a
+`Margin`, a `Grid.Row`) VYSARA004. Both say to name the base.
 
 An inheritance view keeps its `Resources` through a rebuild, with what the last build put there. A `{StaticResource}`
 whose key the view writes only after it (VYSARA034) therefore finds it once the view has been rebuilt, and nothing again
