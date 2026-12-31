@@ -367,6 +367,9 @@ partial class XamlSourceGenerator
 			var lookup = ResourceLookup(gen, scope, attr, ownerVar, key);
 			code = targetType.IsValueType && targetType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T
 				? $"({Fq(targetType)})({lookup})!"
+				// C# warns of an `as` on a null it can see (CS0458), and, without the `!`, of a null for what isn't nullable. The null
+				// has a type for a setter with overloads.
+				: lookup == NothingToAsk ? $"default({AsCastType(targetType)})!"
 				: $"({lookup}) as {AsCastType(targetType)}";
 			return true;
 		}
@@ -405,6 +408,9 @@ partial class XamlSourceGenerator
 		return false;
 	}
 
+	// The lookup of a {StaticResource} that has nothing to ask.
+	private const string NothingToAsk = "(object?)null";
+
 	// A {StaticResource key} lookup made while the tree is being built. No element is parented until its subtree is done,
 	// so `fromVar`'s own Parent chain does not reach the markup ancestors yet: the lookup asks `fromVar`, then each markup
 	// ancestor that may have resources by now (Scope.AskedOwners), innermost first, and in a DataTemplate or an
@@ -423,7 +429,7 @@ partial class XamlSourceGenerator
 		if (scope.OuterResources is { } outer)
 			lookups = lookups.Append($"{outer}({Quote(key)})");
 		var lookup = string.Join(" ?? ", lookups);
-		return lookup.Length > 0 ? lookup : "(object?)null";
+		return lookup.Length > 0 ? lookup : NothingToAsk;
 	}
 
 	// Report a {StaticResource} that an element around it has a resource for, but only one written after it. Dictionaries are

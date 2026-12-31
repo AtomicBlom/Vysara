@@ -83,6 +83,18 @@ internal static class XamlGeneratorHarness
 	}
 
 	/// <summary>
+	/// The C# warnings in what the generator writes, which fail the build of an application that treats warnings as errors.
+	/// Those in <paramref name="codeBehind"/> itself are left out.
+	/// </summary>
+	public static Diagnostic[] CompileWarnings(string xaml, string codeBehind)
+	{
+		var (driver, compilation) = Create(xaml, codeBehind);
+		driver.RunGeneratorsAndUpdateCompilation(compilation, out var withGenerated, out _);
+		return [.. withGenerated.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Warning
+			&& d.Location.SourceTree is { } tree && !compilation.ContainsSyntaxTree(tree))];
+	}
+
+	/// <summary>
 	/// Run the generator, fold its generated sources back into the compilation, and return the C# <em>compile</em>
 	/// errors — proving the emitted code is not just the right text but actually compiles against the Vysara runtime.
 	/// <paramref name="unseen"/> is source the generator isn't shown, as the half of another view that is generated.

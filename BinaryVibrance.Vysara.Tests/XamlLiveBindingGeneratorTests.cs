@@ -41,13 +41,24 @@ public sealed class XamlLiveBindingGeneratorTests
 			{
 				public string Instance(float value) => "";
 			}
+			public static class Palette
+			{
+				public static void SetTheme(BinaryVibrance.Vysara.UIElement element, string? value) { }
+			}
 		}
 		""";
 
 	private static string View(string body) => $$"""
 		<StackPanel xmlns="https://github.com/AtomicBlom/Vysara/ui"
 		            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+		            xmlns:ui="https://github.com/AtomicBlom/Vysara/ui"
+		            xmlns:vysara="https://github.com/AtomicBlom/Vysara/extensions"
 		            xmlns:local="using:Demo"
+		            xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+		            xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+		            xmlns:design="using:Design"
+		            xmlns:f="urn:foreign"
+		            mc:Ignorable="d design"
 		            x:Class="Demo.V">
 		  {{body}}
 		</StackPanel>
@@ -81,6 +92,43 @@ public sealed class XamlLiveBindingGeneratorTests
 		result.DiagnosticIds().ShouldBeEmpty();
 		result.AllGeneratedText().ShouldContain(set);
 		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
+	}
+
+	/// <summary>An attached property written with a prefix, the application's own or one of the default namespace's, is bound
+	/// through a field as one without is, so an element with no x:Name gets one.</summary>
+	[Test]
+	[Arguments("local:Palette.Theme", "{x:Bind ViewModel.Caption}", "global::Demo.Palette.SetTheme(_root.__b")]
+	[Arguments("local:Palette.Theme", "{x:Bind ViewModel.Caption, Mode=OneWay}", "global::Demo.Palette.SetTheme(_root.__b")]
+	[Arguments("local:Palette.Theme", "{vysara:RootBind ViewModel.Caption}", "global::Demo.Palette.SetTheme(_root.__b")]
+	[Arguments("ui:ToolTipService.ToolTip", "{x:Bind ViewModel.Caption}", "global::BinaryVibrance.Vysara.Controls.ToolTipService.SetToolTip(_root.__b")]
+	public void A_prefixed_attached_property_binds_on_an_element_with_no_name(string property, string binding, string set)
+	{
+		var xaml = View($$"""<Border {{property}}="{{binding}}" />""");
+		var result = XamlGeneratorHarness.Run(xaml, CodeBehind);
+
+		result.DiagnosticIds().ShouldBeEmpty();
+		result.AllGeneratedText().ShouldContain(set);
+		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
+	}
+
+	/// <summary>A binding on an attribute that sets nothing, a design-time one or a foreign one, makes no field for its
+	/// element.</summary>
+	[Test]
+	[Arguments("d:Text", null)]
+	[Arguments("d:Palette.Theme", null)]
+	[Arguments("design:Palette.Theme", null)]
+	[Arguments("local:Theme", "VYSARA013")]
+	[Arguments("f:Theme", "VYSARA013")]
+	[Arguments("f:Palette.Theme", "VYSARA003")]
+	public void A_binding_on_an_attribute_that_sets_nothing_makes_no_field(string attribute, string? id)
+	{
+		foreach (var markup in new[] { "x:Bind", "vysara:RootBind" })
+		{
+			var result = XamlGeneratorHarness.Run(View($$"""<Border {{attribute}}="{{{markup}} ViewModel.Caption}" />"""), CodeBehind);
+
+			result.DiagnosticIds().ShouldBe(id is null ? [] : [id]);
+			result.AllGeneratedText().ShouldNotContain("Border __b");
+		}
 	}
 
 	[Test]
