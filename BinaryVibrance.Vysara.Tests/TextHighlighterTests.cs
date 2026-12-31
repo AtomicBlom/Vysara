@@ -465,6 +465,26 @@ public sealed class TextHighlighterTests
 		}
 	}
 
+	/// <summary>What a compositor of another engine reads to see that a run changed.</summary>
+	[Test]
+	public void A_runs_version_moves_with_every_change_to_its_highlights_and_with_nothing_else()
+	{
+		var run = new GlyphRunContent("abcd", 24f, new CompositionColorBrush(White));
+		var (brush, other) = (new CompositionColorBrush(Orange), new CompositionColorBrush(Orange));
+		foreach (var highlights in (GlyphHighlight[][])[
+			[new(0, 2, brush)], [new(0, 3, brush)], [new(1, 3, brush)], [new(1, 3, other)], [new(1, 3, null)], [new(1, 3, null), new(3, 4, brush)], []])
+		{
+			var version = run.Version;
+			run.UpdateHighlights(highlights);
+			run.Version.ShouldNotBe(version);
+			run.Highlights.ShouldBe(highlights);
+
+			version = run.Version;
+			run.UpdateHighlights([.. highlights]);
+			run.Version.ShouldBe(version);
+		}
+	}
+
 	[Test]
 	public void A_run_refuses_highlights_that_are_not_in_order_and_apart()
 	{
@@ -472,12 +492,10 @@ public sealed class TextHighlighterTests
 		var brush = new CompositionColorBrush(Orange);
 		run.UpdateHighlights([new GlyphHighlight(0, 2, brush), new GlyphHighlight(2, 3, null)]);
 		var version = run.Version;
-		run.UpdateHighlights([new GlyphHighlight(0, 2, brush), new GlyphHighlight(2, 3, null)]);
-		run.Version.ShouldBe(version);
 
 		Should.Throw<ArgumentException>(() => run.UpdateHighlights([new GlyphHighlight(0, 2, brush), new GlyphHighlight(1, 3, brush)]));
 		Should.Throw<ArgumentException>(() => run.UpdateHighlights([new GlyphHighlight(2, 2, brush)]));
 		Should.Throw<ArgumentException>(() => run.UpdateHighlights([new GlyphHighlight(-1, 2, brush)]));
-		run.Highlights.Count.ShouldBe(2);
+		(run.Highlights.Count, run.Version).ShouldBe((2, version));
 	}
 }
