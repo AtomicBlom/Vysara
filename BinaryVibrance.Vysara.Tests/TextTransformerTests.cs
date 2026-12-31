@@ -475,6 +475,58 @@ public sealed class TextTransformerTests
 		}
 	}
 
+	// Draws an A and the V after it closer together, as a shaper that kerns does: by what the first of them advances.
+	private sealed class KerningShaper : ITextShaper
+	{
+		public const float Kerning = 0.2f;
+
+		private readonly SimpleTextShaper _inner = new();
+
+		public float Shape(ReadOnlySpan<char> text, IGlyphSource source, FontFeatureSet features, List<ShapedGlyph> output)
+		{
+			var first = output.Count;
+			var advance = _inner.Shape(text, source, features, output);
+			for (var i = first; i < output.Count; i++)
+				output[i] = output[i] with { PenXEm = output[i].PenXEm - Kerning * Pairs(text[..(output[i].Cluster + 1)]) };
+			return advance - Kerning * Pairs(text);
+		}
+
+		public float Measure(ReadOnlySpan<char> text, IGlyphSource source, FontFeatureSet features) =>
+			_inner.Measure(text, source, features) - Kerning * Pairs(text);
+
+		private static int Pairs(ReadOnlySpan<char> text) => text.Count("AV");
+	}
+
+	[Test]
+	public void A_kerned_characters_rect_starts_where_its_glyph_was_moved_to()
+	{
+		var root = Root(Text("AVA V"));
+		root.Font = ShapedRunCacheTests.StandaloneAtlas(new KerningShaper());
+		Draw(root);
+		var text = (TextBlock)root.Content!;
+
+		var advance = root.Font.Advance('A') * FontSize;
+		var kerned = advance - KerningShaper.Kerning * FontSize;
+		float[] starts = [0f, kerned, kerned + advance, kerned + 2f * advance, kerned + 3f * advance, kerned + 4f * advance];
+		for (var i = 0; i < starts.Length; i++)
+		{
+			var rect = TextEffects.GetCharacterRect(text, i);
+			rect.X.ShouldBe(starts[i], 1e-3f, $"character {i}");
+			rect.Right.ShouldBe(starts[Math.Min(i + 1, starts.Length - 1)], 1e-3f, $"character {i}");
+		}
+	}
+
+	[Test]
+	public void Either_half_of_a_character_that_takes_two_has_the_rect_of_all_of_it()
+	{
+		var text = Text("a\U0001F600b");
+		Draw(text);
+		var whole = TextEffects.GetCharacterRect(text, 1);
+		(whole.X, whole.Right).ShouldBe((TextEffects.GetCharacterRect(text, 0).Right, TextEffects.GetCharacterRect(text, 3).X));
+		whole.Width.ShouldBeGreaterThan(0f);
+		TextEffects.GetCharacterRect(text, 2).ShouldBe(whole);
+	}
+
 	[Test]
 	public void The_end_of_a_text_and_what_an_ellipsis_stands_for_have_no_width()
 	{
@@ -484,6 +536,7 @@ public sealed class TextTransformerTests
 		TextEffects.GetCharacterRect(text, 2).ShouldBe(new Rect(font.MeasureWidth("ab") * FontSize, 0f, 0f, height));
 		TextEffects.GetCharacterRect(text, 3).ShouldBe(new Rect(0f, height, 0f, height));
 		TextEffects.GetCharacterRect(Text(""), 0).ShouldBe(new Rect(0f, 0f, 0f, height));
+		TextEffects.GetCharacterRect(Text(null!), 0).ShouldBe(new Rect(0f, 0f, 0f, height));
 
 		var cut = Text("warmth carries");
 		(cut.TextTrimming, cut.Width) = (TextTrimming.CharacterEllipsis, font.MeasureWidth("warmth…") * FontSize + 1f);

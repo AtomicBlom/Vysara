@@ -99,7 +99,8 @@ public sealed class TextEffects : DependencyObject
 	/// such as a pen where the writing has got to. It is where the letter lies before a <see cref="TextTransformer"/> moves it.
 	/// <para>
 	/// The index after the last character gives the end of the text, with no width, and so does a character that an ellipsis
-	/// stands for, the end of what its line keeps. The text is wrapped to the width it was last measured at.
+	/// stands for, the end of what its line keeps. Either half of a surrogate pair gives the rect of the whole character. The text
+	/// is wrapped to the width it was last measured at, and aligned across the width it was last arranged at.
 	/// </para>
 	/// </summary>
 	/// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative, or past the end of the text.</exception>

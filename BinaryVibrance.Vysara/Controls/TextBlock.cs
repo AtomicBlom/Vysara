@@ -207,23 +207,39 @@ public sealed class TextBlock : FrameworkElement
 	/// <summary>Where the character at <paramref name="index"/> is laid out (<see cref="TextEffects.GetCharacterRect"/>).</summary>
 	internal Rect CharacterRect(int index)
 	{
-		var (text, font, features) = (Text, TextFont, Typography.FeaturesOf(this));
+		// Null, which a text block lays out as no text
+		var (text, font, features) = (Text ?? "", TextFont, Typography.FeaturesOf(this));
 		ArgumentOutOfRangeException.ThrowIfNegative(index);
 		ArgumentOutOfRangeException.ThrowIfGreaterThan(index, text.Length);
 
-		var lines = Shaped(text, font, features).Lines;
-		var l = lines.Count - 1;
-		while (l > 0 && lines[l].Start > index)
+		var shaped = Shaped(text, font, features);
+		var l = shaped.Lines.Count - 1;
+		while (l > 0 && shaped.Lines[l].Start > index)
 			l--;
-		var line = lines[l];
+		var line = shaped.Lines[l];
+		var characters = text.AsSpan(line.Start, line.Length);
 		// What an ellipsis stands for, and a line's own break, lie at the end of what is kept
-		var before = Math.Min(index - line.Start, line.Length);
-		var left = Measured(before);
-		var right = before < line.Length ? Measured(before + (char.IsSurrogatePair(text, line.Start + before) ? 2 : 1)) : left;
+		var first = Math.Min(index - line.Start, line.Length);
+		if (first > 0 && first < line.Length && char.IsSurrogatePair(characters[first - 1], characters[first]))
+			first--;
+		var next = first + (first + 1 < line.Length && char.IsSurrogatePair(characters[first], characters[first + 1]) ? 2 : 1);
+		var left = PenAt(first, characters);
+		var right = first < line.Length ? PenAt(next, characters) : left;
 		var lineHeight = font.LineHeight * FontSize;
 		return new Rect(line.PenStart(TextAlignment.ToComposition(), LayoutRect.Width, FontSize) + left, l * lineHeight, right - left, lineHeight);
 
-		float Measured(int length) => length == 0 ? 0f : font.Shaper.Measure(text.AsSpan(line.Start, length), font, features) * FontSize;
+		// Where the pen is before a character of the line. Kerning moves a glyph against the one before it, which only the
+		// glyph tells; one with none of its own (a space, the second letter of a ligature) lies past the width of what is
+		// before it.
+		float PenAt(int at, ReadOnlySpan<char> characters)
+		{
+			if (at == 0)
+				return 0f;
+			for (var i = line.FirstGlyph; at < line.Length && i < line.FirstGlyph + line.GlyphCount; i++)
+				if (shaped.Glyphs[i].Cluster == line.Start + at)
+					return shaped.Glyphs[i].PenXEm * FontSize;
+			return font.Shaper.Measure(characters[..at], font, features) * FontSize;
+		}
 	}
 
 	/// <summary>A highlighter was added, removed or replaced: repaint in place, with no layout or shaping.</summary>
