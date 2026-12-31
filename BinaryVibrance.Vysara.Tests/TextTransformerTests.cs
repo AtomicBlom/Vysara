@@ -245,6 +245,45 @@ public sealed class TextTransformerTests
 		Draw(Text("a", Each(new GlyphAppearance { Scale = new Vector2(3f), Rotation = 30f })))[0].Custom.X.ShouldBe(3f * range, 1e-3f);
 	}
 
+	/// <summary>What can't be drawn as it was laid out may be drawn as it is transformed: the outline of text that is too small
+	/// for its field to hold one, where a glyph is made larger.</summary>
+	[Test]
+	public void Text_too_small_for_its_outline_has_one_where_it_is_scaled_up()
+	{
+		Quads(1f).ShouldBe(2); // the shadow and the glyph
+		Quads(10f).ShouldBe(3);
+
+		static int Quads(float scale)
+		{
+			var text = WithEffects(Text("a", Each(new GlyphAppearance { Scale = new Vector2(scale) })));
+			text.FontSize = 2f;
+			return Draw(text).Length / 4;
+		}
+	}
+
+	/// <summary>A run made by hand can have no paint, and its transformer still give a glyph one.</summary>
+	[Test]
+	public void A_colour_of_its_own_paints_a_glyph_of_a_run_that_has_none()
+	{
+		var content = new GlyphRunContent("ab", FontSize, null)
+		{
+			Transformer = new Transformer(static (in GlyphPlacement glyph, List<GlyphAppearance> all) => all.Add(new GlyphAppearance { Color = glyph.Index == 1 ? Orange : null })),
+		};
+		var painted = Composite(content);
+		painted.Length.ShouldBe(4);
+		painted.ShouldAllBe(static vertex => vertex.Color == Orange.ToPremultiplied(1f));
+		painted[0].Position.X.ShouldBe(Draw(Text("ab"))[4].Position.X, 1e-3f);
+	}
+
+	private static OverlayVertex[] Composite(GlyphRunContent content)
+	{
+		var root = new RootVisual { SurfaceSize = new Vector2(Width, Height) };
+		root.Add(new SpriteVisual { Content = content });
+		var compositor = new DrawListCompositor();
+		compositor.Composite(root, new DrawListId(0));
+		return compositor.LastDraw(new DrawListId(0)).Vertices.ToArray();
+	}
+
 	[Test]
 	public void Softness_is_in_em_adds_to_a_shadows_and_is_clamped_to_the_field()
 	{
@@ -265,12 +304,7 @@ public sealed class TextTransformerTests
 	[Arguments(float.NaN)]
 	public void A_runs_shadow_that_is_less_than_sharp_is_sharp(float softness)
 	{
-		var brush = new CompositionColorBrush(Blue);
-		var root = new RootVisual { SurfaceSize = new Vector2(Width, Height) };
-		root.Add(new SpriteVisual { Content = new GlyphRunContent("a", FontSize, null) { ShadowBrush = brush, ShadowSoftness = softness } });
-		var compositor = new DrawListCompositor();
-		compositor.Composite(root, new DrawListId(0));
-		var shadow = compositor.LastDraw(new DrawListId(0)).Vertices.ToArray();
+		var shadow = Composite(new GlyphRunContent("a", FontSize, null) { ShadowBrush = new CompositionColorBrush(Blue), ShadowSoftness = softness });
 		shadow.Length.ShouldBe(4);
 		shadow.ShouldAllBe(static vertex => vertex.Custom.Z == 0f);
 	}
