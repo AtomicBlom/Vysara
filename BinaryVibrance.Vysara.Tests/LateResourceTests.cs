@@ -5,8 +5,8 @@ using BinaryVibrance.Vysara.Media;
 namespace BinaryVibrance.Vysara.Tests;
 
 /// <summary>
-/// A {StaticResource} whose key C# puts in the Resources of the view, or of an application's own control, before the markup
-/// is built, which it finds, and one whose key an element around it writes, but only after it: VYSARA033 where nothing it
+/// A {StaticResource} whose key C# puts in the Resources of the view, of an application's own control, or of an element that
+/// an application's attached property is set on, before the markup is built, which it finds, and one whose key an element around it writes, but only after it: VYSARA033 where nothing it
 /// looks in can hold the key, and VYSARA034, a warning, where C# may have put it there. Each view here is built and run as
 /// well, with C# that supplies the key and without, so the reports are held to what the generated lookup finds.
 /// </summary>
@@ -16,6 +16,7 @@ public sealed class LateResourceTests
 	private const string Other = """<SolidColorBrush x:Key="Other" Color="Blue" />""";
 	private const string Base = """<Style x:Key="Base" TargetType="Border" />""";
 	private const string Derived = """<Style x:Key="Derived" TargetType="Border" BasedOn="{StaticResource Base}" />""";
+	private const string Themed = """<Style x:Key="Themed" TargetType="Grid"><Setter Property="local:Palette.Theme" Value="Dark" /></Style>""";
 	private const string InkRow = """<ItemsControl.ItemTemplate><DataTemplate><Border Background="{StaticResource Ink}" /></DataTemplate></ItemsControl.ItemTemplate>""";
 	private const string RowInk = "((Border)List.ItemTemplate!.Factory(null)).Background";
 	private const string NestedRowInk = "((Border)((ItemsControl)List.ItemTemplate!.Factory(null)).ItemTemplate!.Factory(null)).Background";
@@ -27,7 +28,8 @@ public sealed class LateResourceTests
 
 	// Build and run a view whose root is a `root` holding `body`, where <Root.Resources> is the root's, and evaluate `found`,
 	// the C# expression for what its {StaticResource} found. With fromCode, the view's constructor puts an Ink and a Base in
-	// the view's Resources before InitializeComponent, where the view is an element itself, and a Card's puts them in its own.
+	// the view's Resources before InitializeComponent, where the view is an element itself, a Card's puts them in its own, and
+	// setting Palette.Theme on an element puts them in the element's.
 	private static (Diagnostic[] Reported, object? Found) Run(string body, string found, bool fromCode, string root = Derivable)
 	{
 		body = body.Replace("Root.Resources>", root + ".Resources>");
@@ -36,6 +38,9 @@ public sealed class LateResourceTests
 			          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 			          xmlns:vysara="https://github.com/AtomicBlom/Vysara/extensions"
 			          xmlns:local="using:Demo"
+			          xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+			          xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+			          mc:Ignorable="d"
 			          x:Class="Demo.V">
 			  {{body}}
 			</{{root}}>
@@ -56,6 +61,7 @@ public sealed class LateResourceTests
 						Supply(this);
 						InitializeComponent();
 					}
+					public string Theme => "Dark";
 					public object? Found => {{found}};
 					public static void Supply(object view)
 					{
@@ -67,6 +73,13 @@ public sealed class LateResourceTests
 					}
 				}
 				public class Card : ContentControl { public Card() => V.Supply(this); }
+				public class Row { public string Theme => "Dark"; }
+				public static class Palette
+				{
+					public static readonly DependencyProperty<FrameworkElement, string?> ThemeProperty = DependencyProperty.RegisterAttached("Theme",
+						new PropertyMetadata<FrameworkElement, string?> { PropertyChanged = static (element, _, _) => V.Supply(element) });
+					public static void SetTheme(FrameworkElement element, string? value) => element.SetValue(ThemeProperty, value);
+				}
 			}
 			""";
 		var view = XamlGeneratorHarness.Load(xaml, codeBehind).GetType("Demo.V")!;
@@ -81,6 +94,8 @@ public sealed class LateResourceTests
 		("later in a merged dictionary", $$"""<Grid x:Name="Box"><Grid.Resources><ResourceDictionary>{{Derived}}<ResourceDictionary.MergedDictionaries><ResourceDictionary>{{Base}}</ResourceDictionary></ResourceDictionary.MergedDictionaries></ResourceDictionary></Grid.Resources></Grid>""", "((Style)Box.Resources![\"Derived\"]!).BasedOn"),
 		("from a style's setter", $$"""<Grid x:Name="Box"><Grid.Resources><Style x:Key="S" TargetType="Border"><Setter Property="Background" Value="{StaticResource Ink}" /></Style>{{Ink}}</Grid.Resources></Grid>""", "((Style)Box.Resources![\"S\"]!).Setters[0].Value"),
 		("from an attached property", $$"""<TextBlock x:Name="Line" vysara:TextEffects.OutlineBrush="{StaticResource Ink}" /><Root.Resources>{{Ink}}</Root.Resources>""", "TextEffects.GetOutlineBrush(Line)"),
+		("before an application's attached property is set", $$"""<Grid x:Name="Box" Background="{StaticResource Ink}" local:Palette.Theme="Dark"><Grid.Resources>{{Ink}}</Grid.Resources></Grid>""", "Box.Background"),
+		("where a binding sets an application's attached property, which the view reads once it is built", $$"""<Grid x:Name="Box" local:Palette.Theme="{x:Bind Theme}" Background="{StaticResource Ink}"><Grid.Resources>{{Ink}}</Grid.Resources></Grid>""", "Box.Background"),
 		("from an object that is no element", $$"""<TextBlock x:Name="Line"><TextBlock.TextHighlighters><TextHighlighter Foreground="{StaticResource Ink}" /></TextBlock.TextHighlighters><TextBlock.Resources>{{Ink}}</TextBlock.Resources></TextBlock>""", "Line.TextHighlighters[0].Foreground"),
 		("from a visual state", $$"""<ContentControl x:Name="Host"><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A"><VisualState.Setters><Setter Target="Host.Background" Value="{StaticResource Ink}" /></VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl><Root.Resources>{{Ink}}</Root.Resources>""", "VisualStateManager.GetVisualStateGroups(Host)[0].States[0].Setters[0].Value"),
 		("from a row, on its items control", $$"""<ItemsControl x:Name="List">{{InkRow}}<ItemsControl.Resources>{{Ink}}</ItemsControl.Resources></ItemsControl>""", RowInk),
@@ -116,11 +131,19 @@ public sealed class LateResourceTests
 		("on an application's own control", Sealed, $$"""<local:Card x:Name="Own" Background="{StaticResource Ink}" /><Root.Resources>{{Ink}}</Root.Resources>""", "Own.Background"),
 		("inside an application's own control", Sealed, $$"""<Grid><local:Card><Border x:Name="Box" Background="{StaticResource Ink}" /></local:Card><Grid.Resources>{{Ink}}</Grid.Resources></Grid>""", "Box.Background"),
 		("inside an application's own control with resources", Sealed, $$"""<Grid><local:Card><local:Card.Resources>{{Other}}</local:Card.Resources><Border x:Name="Box" Background="{StaticResource Ink}" /></local:Card><Grid.Resources>{{Ink}}</Grid.Resources></Grid>""", "Box.Background"),
+		("on an element an application's attached property is set on", Sealed, $$"""<Grid x:Name="Box" local:Palette.Theme="Dark" Background="{StaticResource Ink}"><Grid.Resources>{{Ink}}</Grid.Resources></Grid>""", "Box.Background"),
+		("the same, as a property element", Sealed, $$"""<Grid x:Name="Box"><local:Palette.Theme>Dark</local:Palette.Theme><Grid.Resources>{{Derived}}{{Base}}</Grid.Resources></Grid>""", "((Style)Box.Resources![\"Derived\"]!).BasedOn"),
+		("the same, by a binding in a row, which reads it as the row is built", Sealed, $$"""<ItemsControl x:Name="List"><ItemsControl.ItemTemplate><DataTemplate x:DataType="local:Row"><Grid local:Palette.Theme="{x:Bind Theme}" Background="{StaticResource Ink}"><Grid.Resources>{{Ink}}</Grid.Resources></Grid></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>""", "((Grid)List.ItemTemplate!.Factory(new Row())).Background"),
+		("inside an element an application's attached property is set on", Sealed, $$"""<Grid local:Palette.Theme="Dark"><StackPanel><Border x:Name="Box" Background="{StaticResource Ink}" /><StackPanel.Resources>{{Ink}}</StackPanel.Resources></StackPanel></Grid>""", "Box.Background"),
+		("the same, with resources", Sealed, $$"""<Grid local:Palette.Theme="Dark"><Grid.Resources>{{Other}}</Grid.Resources><StackPanel><Border x:Name="Box" Background="{StaticResource Ink}" /><StackPanel.Resources>{{Ink}}</StackPanel.Resources></StackPanel></Grid>""", "Box.Background"),
+		("on an element whose style sets an application's attached property", Sealed, $$"""<StackPanel><StackPanel.Resources>{{Themed}}</StackPanel.Resources><Grid x:Name="Box" Style="{StaticResource Themed}" Background="{StaticResource Ink}"><Grid.Resources>{{Ink}}</Grid.Resources></Grid></StackPanel>""", "Box.Background"),
 		("from a row, on an application's own control around it", Sealed, $$"""<local:Card><ItemsControl x:Name="List">{{InkRow}}</ItemsControl><local:Card.Resources>{{Ink}}</local:Card.Resources></local:Card>""", RowInk),
 	];
 
-	/// <summary>Where the view or an application's own control is asked, its C# may have supplied the key, and a view that
-	/// works must go on building.</summary>
+	/// <summary>
+	/// Where what is asked may have been filled by the application's C# — the view, a control of the application's own, or
+	/// an element that its attached property is set on — the key may be there, and a view that works must go on building.
+	/// </summary>
 	[Test]
 	[MethodDataSource(nameof(FoundOnlyFromCode))]
 	public void A_key_only_CSharp_can_have_supplied_is_VYSARA034(string form, string root, string body, string found)
@@ -151,11 +174,15 @@ public sealed class LateResourceTests
 		("on an application's own control, from an items panel", Sealed, """<local:Card><ItemsControl x:Name="List"><ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Background="{StaticResource Ink}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel></ItemsControl></local:Card>""", "List.ItemsPanel!.Factory().Background"),
 		("on an application's own control in a row", Sealed, """<ItemsControl x:Name="List"><ItemsControl.ItemTemplate><DataTemplate><local:Card><Border Background="{StaticResource Ink}" /></local:Card></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>""", "((Border)((Card)List.ItemTemplate!.Factory(null)).Content!).Background"),
 		("on an application's own control in a row, from a row in it", Sealed, $$"""<ItemsControl x:Name="List"><ItemsControl.ItemTemplate><DataTemplate><local:Card><ItemsControl>{{InkRow}}</ItemsControl></local:Card></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>""", "((Border)((ItemsControl)((Card)List.ItemTemplate!.Factory(null)).Content!).ItemTemplate!.Factory(null)).Background"),
+		("on an element an application's attached property is set on, around it", Sealed, """<Grid local:Palette.Theme="Dark"><StackPanel><Border x:Name="Box" Background="{StaticResource Ink}" /></StackPanel></Grid>""", "Box.Background"),
+		("on an element an application's attached property is set on, by a style with the same key", Sealed, """<Grid x:Name="Box" local:Palette.Theme="Dark"><Grid.Resources><Style x:Key="Base" TargetType="Border" BasedOn="{StaticResource Base}" /></Grid.Resources></Grid>""", "((Style)Box.Resources![\"Base\"]!).BasedOn"),
+		("on an element an application's attached property is set on, from a row", Sealed, $$"""<Grid local:Palette.Theme="Dark"><ItemsControl x:Name="List">{{InkRow}}</ItemsControl></Grid>""", RowInk),
 		("on an application's own control in a control's template", Sealed, """<ContentControl x:Name="Host"><ContentControl.Template><ControlTemplate><local:Card><Border Background="{StaticResource Ink}" /></local:Card></ControlTemplate></ContentControl.Template></ContentControl>""", "((Border)((Card)Host.Template!.Factory(Host)).Content!).Background"),
 	];
 
-	/// <summary>C# may fill a view's Resources before InitializeComponent, and an application's own control's in its
-	/// constructor, whether or not the markup writes them any, and a {StaticResource} finds what they hold, as in WinUI.</summary>
+	/// <summary>C# may fill a view's Resources before InitializeComponent, an application's own control's in its constructor,
+	/// and any element's as an attached property is set on it, whether or not the markup writes them any, and a
+	/// {StaticResource} finds what they hold, as in WinUI.</summary>
 	[Test]
 	[MethodDataSource(nameof(WrittenByNothing))]
 	public void A_key_only_CSharp_supplies_is_found_and_not_reported(string form, string root, string body, string found)
@@ -166,6 +193,17 @@ public sealed class LateResourceTests
 			(value is not null).ShouldBe(fromCode, form);
 			reported.ShouldBeEmpty(form);
 		}
+	}
+
+	/// <summary>WinUI finds nothing in an element that a style gave it, by a setter for an application's attached property.</summary>
+	[Test]
+	[Arguments("""<Border x:Name="Box" Background="{StaticResource Ink}" />""", "Box.Background")]
+	[Arguments("""<ItemsControl x:Name="List">""" + InkRow + "</ItemsControl>", RowInk)]
+	public void A_key_a_style_gives_an_element_around_it_is_not_found(string body, string found)
+	{
+		var (reported, value) = Run($$"""<Root.Resources>{{Themed}}</Root.Resources><Grid Style="{StaticResource Themed}">{{body}}</Grid>""", found, fromCode: true, Sealed);
+		value.ShouldBeNull();
+		reported.ShouldBeEmpty();
 	}
 
 	/// <summary>An application's own control is nearer than the view around it, so its key is the one taken, as in WinUI.</summary>
@@ -216,15 +254,21 @@ public sealed class LateResourceTests
 		reported.ShouldBeEmpty(form);
 	}
 
-	/// <summary>A key no element around it writes may be meant to come from C#, wherever else it is written; a ControlTemplate
-	/// finds its keys from the control it is applied to.</summary>
+	/// <summary>A key no element around it writes may be meant to come from C#, wherever else it is written, design-time markup
+	/// included; a ControlTemplate finds its keys from the control it is applied to; and when a template in a dictionary builds
+	/// isn't known here, so one that builds before a later key is in the dictionary isn't reported either.</summary>
 	[Test]
 	[Arguments("""<StackPanel><Grid><Grid.Resources><SolidColorBrush x:Key="Ink" Color="Red" /></Grid.Resources></Grid><Border Background="{StaticResource Ink}" /></StackPanel>""")]
 	[Arguments("""<StackPanel><Border Background="{StaticResource Ink}" /><Grid><Grid.Resources><SolidColorBrush x:Key="Ink" Color="Red" /></Grid.Resources></Grid></StackPanel>""")]
 	[Arguments("""<ContentControl><ContentControl.Template><ControlTemplate><Border Background="{StaticResource Ink}" /></ControlTemplate></ContentControl.Template><ContentControl.Resources><SolidColorBrush x:Key="Ink" Color="Red" /></ContentControl.Resources></ContentControl>""")]
 	[Arguments("""<ContentControl><ContentControl.Template><ControlTemplate><ItemsControl><ItemsControl.ItemTemplate><DataTemplate><Border Background="{StaticResource Ink}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></ControlTemplate></ContentControl.Template><ContentControl.Resources><SolidColorBrush x:Key="Ink" Color="Red" /></ContentControl.Resources></ContentControl>""")]
-	public void A_key_the_markup_says_nothing_of_is_not_reported(string body) =>
+	[Arguments("""<Grid><Border Background="{StaticResource Ink}" /><d:Grid.Resources><SolidColorBrush x:Key="Ink" Color="Red" /></d:Grid.Resources></Grid>""")]
+	[Arguments("""<Grid><Grid.Resources><ContentPresenter x:Key="Shown" Content="x"><ContentPresenter.ContentTemplate><DataTemplate><Border Background="{StaticResource Ink}" /></DataTemplate></ContentPresenter.ContentTemplate></ContentPresenter><SolidColorBrush x:Key="Ink" Color="Red" /></Grid.Resources></Grid>""")]
+	public void A_key_the_markup_says_nothing_of_is_not_reported(string body)
+	{
 		Run(body, "null", fromCode: false).Reported.ShouldBeEmpty();
+		Run(body, "null", fromCode: false, Sealed).Reported.ShouldBeEmpty();
+	}
 
 	/// <summary>The report is at the {StaticResource}, and says where the resource is.</summary>
 	[Test]
@@ -232,14 +276,14 @@ public sealed class LateResourceTests
 	{
 		Reports(Sealed).ShouldBe(
 		[
-			("VYSARA033", 6, "Background=\"{StaticResource Ink}\"", "{StaticResource Ink} finds nothing: the markup writes 'Ink' only after it, on the Grid at line 9; write it first"),
-			("VYSARA033", 8, "BasedOn=\"{StaticResource Base}\"", "{StaticResource Base} finds nothing: the only 'Base' around it is the resource that names it"),
-			("VYSARA033", 13, "BasedOn=\"{StaticResource Plain}\"", "{StaticResource Plain} finds nothing: the markup writes 'Plain' only after it, on the StackPanel at line 14; write it first"),
+			("VYSARA033", 6, "Background=\"{StaticResource Ink}\"", "{StaticResource Ink} finds nothing: the markup writes 'Ink' only after it, at line 9, in the Grid's resources; write it first"),
+			("VYSARA033", 8, "BasedOn=\"{StaticResource Base}\"", "{StaticResource Base} finds nothing: the only 'Base' around it is the resource it is written in; write the one it should find above that, or name another"),
+			("VYSARA033", 13, "BasedOn=\"{StaticResource Plain}\"", "{StaticResource Plain} finds nothing: the markup writes 'Plain' only after it, at line 14, in the StackPanel's resources; write it first"),
 		]);
 		Reports(Derivable).ShouldBe(
 		[
-			("VYSARA034", 6, "Background=\"{StaticResource Ink}\"", "{StaticResource Ink} finds nothing unless C# supplies one: the markup writes 'Ink' only after it, on the Grid at line 9; write it first"),
-			("VYSARA034", 13, "BasedOn=\"{StaticResource Plain}\"", "{StaticResource Plain} finds nothing unless C# supplies one: the markup writes 'Plain' only after it, on the ContentControl at line 14; write it first"),
+			("VYSARA034", 6, "Background=\"{StaticResource Ink}\"", "{StaticResource Ink} finds nothing unless C# supplies one: the markup writes 'Ink' only after it, at line 9, in the Grid's resources; write it first"),
+			("VYSARA034", 13, "BasedOn=\"{StaticResource Plain}\"", "{StaticResource Plain} finds nothing unless C# supplies one: the markup writes 'Plain' only after it, at line 14, in the ContentControl's resources; write it first"),
 		]);
 
 		static IEnumerable<(string Id, int Line, string At, string Message)> Reports(string root)

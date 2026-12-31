@@ -406,7 +406,7 @@ partial class XamlSourceGenerator
 
 	// A {StaticResource key} lookup made while the tree is being built. No element is parented until its subtree is done,
 	// so `fromVar`'s own Parent chain does not reach the markup ancestors yet: the lookup asks `fromVar`, then each markup
-	// ancestor that may have resources by now (Scope.ResourceOwners), innermost first, and in a DataTemplate or an
+	// ancestor that may have resources by now (Scope.AskedOwners), innermost first, and in a DataTemplate or an
 	// ItemsPanelTemplate then what is above the template (EmitOuterResources). Each FindResource also walks that element's
 	// runtime Parent chain, which is how a ControlTemplate reaches the resources above the control it templates. Null for
 	// `fromVar` is an object that is no element (a brush's stop, a TextHighlighter), which has no resources and no parent of
@@ -414,7 +414,7 @@ partial class XamlSourceGenerator
 	private static string ResourceLookup(Gen gen, Scope scope, XAttribute at, string? fromVar, string key)
 	{
 		ReportLateResource(gen, scope, at, fromVar, key);
-		var owners = scope.ResourceOwners.Select(static owner => owner.Expr).Reverse().Where(owner => owner != fromVar);
+		var owners = scope.AskedOwners.Select(static owner => owner.Expr).Where(owner => owner != fromVar);
 		if (fromVar is not null)
 			owners = owners.Prepend(fromVar);
 		var lookups = owners.Select(owner => $"{owner}.FindResource({Quote(key)})");
@@ -429,20 +429,23 @@ partial class XamlSourceGenerator
 	// for a resource named by an earlier one of its own dictionary, which it finds. It is an error where nothing the lookup
 	// asks can hold a key the markup doesn't show, and a warning where C# may have given one of them the key. A key that no
 	// element around it writes may be meant to come from C#, so it isn't reported, nor is any in a ControlTemplate, which
-	// finds its keys from the control it is applied to.
+	// finds its keys from the control it is applied to. A resource that names its own key means one from further up, so it is
+	// reported only where there is none and C# can't have given one.
 	private static void ReportLateResource(Gen gen, Scope scope, XAttribute at, string? fromVar, string key)
 	{
 		if (scope.IsControlTemplate || scope.ResourceOwners.Any(owner => owner.Added.Contains(key)))
 			return;
 		var fromCode = fromVar is not null && scope.FilledByCode.Contains(fromVar)
-			|| scope.ResourceOwners.Any(owner => scope.FilledByCode.Contains(owner.Expr));
-		// A template asks the dictionaries above it when it builds something, by when each whose <X.Resources> had begun before
-		// the template holds all that the markup writes in it, and whatever C# has added since.
+			|| scope.AskedOwners.Any(owner => scope.FilledByCode.Contains(owner.Expr));
+		// A template asks the dictionaries above it as it builds something, by when each whose <X.Resources> had begun before the
+		// template holds all that the markup writes in it, and whatever C# has added since. One that builds before the dictionary
+		// it is written in is filled (that of a ContentPresenter kept as a resource with its Content) finds nothing and isn't
+		// reported: when it builds isn't known here.
 		for (var outer = scope.Outer; outer is not null; outer = outer.Outer)
 		{
 			if (outer.IsControlTemplate || outer.ResourceOwners.Any(owner => owner.Written && WrittenResources(owner.Markup, key).Any()))
 				return;
-			fromCode |= outer.ResourceOwners.Count > 0;
+			fromCode |= outer.AskedOwners.Any();
 		}
 
 		var named = at.Parent!;
@@ -452,19 +455,34 @@ partial class XamlSourceGenerator
 			if (WrittenResources(element, key).FirstOrDefault(resource => resource.IsAfter(named)) is { } late)
 			{
 				gen.Report(fromCode ? LateResourceUnlessFromCode : LateResource, at, key,
-					$"the markup writes '{key}' only after it, on the {element.Name.LocalName} at line {((IXmlLineInfo)late).LineNumber}; write it first");
+					$"the markup writes '{key}' only after it, at line {((IXmlLineInfo)late).LineNumber}, in the {element.Name.LocalName}'s resources; write it first");
 				return;
 			}
 		}
-		// A resource that names its own key means one from further up, which without C# there is none of.
 		if (!fromCode && around.Any(element => WrittenResources(element, key).Any(around.Contains)))
-			gen.Report(LateResource, at, key, $"the only '{key}' around it is the resource that names it");
+			gen.Report(LateResource, at, key, $"the only '{key}' around it is the resource it is written in; write the one it should find above that, or name another");
 	}
+
+	// Setting `member` on an element may run the application's own code on it, which may fill the element's resources before the
+	// markup does: an attached property the application declares, through its setter, and a style, which sets what its setters
+	// name at once, such an attached property included.
+	private static void NoteCodeRuns(Gen gen, Scope scope, string elementVar, ISymbol member)
+	{
+		var ownCode = IsOutsideVysara(gen, member);
+		if (ownCode || member is IPropertySymbol { Name: "Style" })
+			scope.FilledByCode.Add(elementVar);
+		if (ownCode && scope.ResourceOwners.Find(owner => owner.Expr == elementVar) is { } given)
+			given.Given = true;
+	}
+
+	// Whether a type or a member is the application's, or a library's that it uses, and not Vysara's.
+	private static bool IsOutsideVysara(Gen gen, ISymbol symbol) =>
+		!SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, gen.FrameworkElementType?.ContainingAssembly);
 
 	// The resources with `key` that an element's <X.Resources> writes, those of its merged dictionaries included, in order.
 	private static IEnumerable<XElement> WrittenResources(XElement element, string key)
 	{
-		return element.Elements().Where(static child => child.Name.LocalName.EndsWith(".Resources", StringComparison.Ordinal)).SelectMany(In);
+		return ObjectChildren(element).Where(static child => child.Name.LocalName.EndsWith(".Resources", StringComparison.Ordinal)).SelectMany(In);
 
 		IEnumerable<XElement> In(XElement container)
 		{
@@ -493,7 +511,7 @@ partial class XamlSourceGenerator
 	private static string? EmitOuterResources(Gen gen, Scope scope)
 	{
 		var control = scope.IsControlTemplate ? scope.DataRootExpr : null;
-		var dictionaries = scope.ResourceOwners.Where(owner => owner.Expr != control).Reverse().Select(Dictionary).ToList();
+		var dictionaries = scope.AskedOwners.Where(owner => owner.Expr != control).Select(Dictionary).ToList();
 		if (dictionaries.Count == 0 && control is null)
 			return scope.OuterResources;
 
@@ -512,12 +530,9 @@ partial class XamlSourceGenerator
 		{
 			if (owner.Written)
 				return $"{owner.Expr}.Resources";
-			if (owner.Given is null)
-			{
-				owner.Given = NewName(gen, "__given");
-				scope.Emit($"var {owner.Given} = ((global::BinaryVibrance.Vysara.FrameworkElement){owner.Expr}).Resources;");
-			}
-			return owner.Given;
+			var given = NewName(gen, "__given");
+			scope.Emit($"var {given} = ((global::BinaryVibrance.Vysara.FrameworkElement){owner.Expr}).Resources;");
+			return given;
 		}
 	}
 

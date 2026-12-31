@@ -89,6 +89,8 @@ partial class XamlSourceGenerator
 	// property with no dependency property, which has no levels, the value goes through the property's setter.
 	private static void EmitSet(Gen gen, Scope scope, XObject at, INamedTypeSymbol ownerType, string ownerVar, IPropertySymbol prop, string code)
 	{
+		NoteCodeRuns(gen, scope, ownerVar, prop);
+
 		if (scope.IsControlTemplate && FindDependencyProperty(ownerType, prop.Name) is { } dp && DependencyValueType(dp) is { } valueType)
 		{
 			if (SymbolEqualityComparer.Default.Equals(valueType, prop.Type))
@@ -113,6 +115,8 @@ partial class XamlSourceGenerator
 	// (VYSARA027), since the setter makes it the part's own.
 	private static void EmitAttachedSet(Gen gen, Scope scope, XObject at, INamedTypeSymbol owner, IMethodSymbol setter, string targetVar, string code)
 	{
+		NoteCodeRuns(gen, scope, targetVar, setter);
+
 		if (scope.IsControlTemplate)
 		{
 			var property = setter.Name.Substring("Set".Length);
@@ -493,7 +497,7 @@ partial class XamlSourceGenerator
 			DataRootType = dataRootType,
 			PageExpr = pageExpr,
 			// The templated control is parented when its template is applied, so resources above it are reachable.
-			ResourceOwners = isControlTemplate ? [new ResourceOwner(dataRootExpr, templateEl)] : [],
+			ResourceOwners = isControlTemplate ? [new ResourceOwner(dataRootExpr, templateEl) { Given = true }] : [],
 			OuterResources = outerResources,
 			Outer = outer,
 		};
