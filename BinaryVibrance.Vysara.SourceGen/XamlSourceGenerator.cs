@@ -29,8 +29,9 @@ namespace BinaryVibrance.Vysara.SourceGen;
 /// element the template builds, attached while that element is in a live tree (<c>DataTemplate.SetBindings</c>).
 /// An event attribute wires <c>el.Event += this.Handler</c>.
 /// <c>{StaticResource key}</c> emits a <c>FindResource("key")</c> lookup through the markup ancestors that declared
-/// resources, and in a <c>DataTemplate</c> or an <c>ItemsPanelTemplate</c> a call of the delegate its factory is given to
-/// reach those above the template; <c>{x:Null}</c> and <c>{x:Static}</c> resolve at compile time.
+/// resources or that C# may have given some (the view, an application's own control), and in a <c>DataTemplate</c> or an
+/// <c>ItemsPanelTemplate</c> a call of the delegate its factory is given to reach those above the template; <c>{x:Null}</c>
+/// and <c>{x:Static}</c> resolve at compile time.
 /// Converters are outside the supported subset and diagnose.
 /// </para>
 /// <para>
@@ -137,10 +138,11 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 	// The x: directives Vysara reads, and where: x:Name on any element (and on a visual state or group), x:FieldModifier
 	// beside it, x:Key on a resource, x:Class on the root and x:DataType on a DataTemplate. x:Uid is ignored with a
 	// warning, since with no localization resources the text the markup writes is the text WinUI would show without a
-	// resource for it. Every other directive (x:Load, x:Phase, x:DeferLoadStrategy, x:DefaultBindMode, …) is reported
-	// where it is written, not skipped, since skipping it changes what the view does: an x:Load="False" element would be
-	// loaded.
-	private static bool IsDirective(Gen gen, XElement el, XAttribute attr, bool isRoot = false)
+	// resource for it. So are an x:Name on markup no object is kept for (a RowDefinition, a Storyboard: not `named`) and an
+	// x:Key on what is no resource (not `keyed`): WinUI takes both, and the view shows the same without them. Every other
+	// directive (x:Load, x:Phase, x:DeferLoadStrategy, x:DefaultBindMode, …) is reported where it is written, not skipped,
+	// since skipping it changes what the view does: an x:Load="False" element would be loaded.
+	private static bool IsDirective(Gen gen, XElement el, XAttribute attr, bool isRoot = false, bool named = false, bool keyed = false)
 	{
 		if (attr.Name.Namespace != X)
 			return false;
@@ -148,6 +150,12 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		{
 			case "Uid":
 				gen.Report(IgnoredContent, attr, $"x:Uid '{attr.Value}' on {el.Name.LocalName}, so its text is what the markup writes");
+				return true;
+			case "Name" when !named:
+				gen.Report(IgnoredContent, attr, $"x:Name '{attr.Value}' on {el.Name.LocalName}, so there is no field for it and no storyboard or setter can name it");
+				return true;
+			case "Key" when !keyed:
+				gen.Report(IgnoredContent, attr, $"x:Key '{attr.Value}' on {el.Name.LocalName}, so no {{StaticResource}} finds it (only what a ResourceDictionary holds has a key)");
 				return true;
 			case "FieldModifier":
 				if (!TryFieldModifier(attr.Value, out _))
@@ -371,17 +379,21 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// Each x:Name'd element's type and the expression that reaches it (a field, a local, or `this` for an unsealed
 		// root): what a storyboard's TargetName resolves to.
 		public Dictionary<string, (INamedTypeSymbol Type, string Expr)> NamedElements { get; } = [];
-		// The markup ancestors (and the current element) whose <X.Resources> are emitted, outermost first: where a
-		// {StaticResource} finds its key. One written after an element or a template isn't there for it, as in WinUI. A control
-		// template starts with the templated control.
+		// The markup ancestors (and the current element) that can have resources, outermost first. A control template starts
+		// with the templated control.
 		public List<ResourceOwner> ResourceOwners { get; init; } = [];
+		// Those of them that may have resources by now, innermost first: where a {StaticResource} finds its key. One written
+		// after an element or a template isn't there for it, as in WinUI.
+		public IEnumerable<ResourceOwner> AskedOwners => ResourceOwners.Where(static owner => owner.Written || owner.Given).Reverse();
 		// The keyed resources written so far in this scope, which a style's BasedOn is checked against (UnfitBase).
 		public List<KeyedResource> KeyedResources { get; } = [];
+		// The keys given so far in each dictionary this scope fills: an x:Key, or for an implicit style the type it styles.
+		public HashSet<(string Dictionary, string? Key, string? StyleFor)> ResourceKeys { get; } = [];
 		// The elements whose merged dictionaries have been cleared to be built afresh, so a second place that adds some keeps
 		// the first's.
 		public HashSet<string> MergedOwners { get; } = [];
 		// In a DataTemplate or an ItemsPanelTemplate, the delegate its factory is given to find the resources of the elements
-		// the template is written inside (EmitOuterResources); null where none of them has any, and in the other scopes.
+		// the template is written inside (EmitOuterResources); null where none of them can have any, and in the other scopes.
 		public string? OuterResources { get; init; }
 		// The elements built here whose resources C# may fill before the markup does: the view itself, by its code-behind or its
 		// base class before InitializeComponent, an application's own control, by its constructor, and any element that an
@@ -408,11 +420,29 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public void Emit(string statement) => Body.AppendLine("\t\t" + statement);
 	}
 
-	// An element with resources of its own: the expression that reaches it, its markup, and the keys its dictionary has been
-	// given so far, in the order the markup writes them.
+	// An element that can have resources of its own: the expression that reaches it, and its markup.
 	private sealed record ResourceOwner(string Expr, XElement Markup)
 	{
+		// On the view itself and an application's own control, what reaches FrameworkElement's Resources, since its class may have
+		// another property of that name; null on Vysara's own elements.
+		public string? OwnDictionary { get; init; }
+		// Whether its <X.Resources> are emitted, or being, and the keys they have given its dictionary so far.
+		public bool Written { get; set; }
 		public HashSet<string> Added { get; } = [];
+		// Whether C# may have given it resources by now that WinUI finds from inside it too: the view, an application's own
+		// control, and an element an application's attached property is set on. A style can set such a property as well, but
+		// WinUI finds nothing in an element that one gave it.
+		public bool Given { get; set; }
+
+		// What reaches its dictionary, which is what its <X.Resources> fill once they have begun.
+		public string Dictionary => Written || OwnDictionary is null ? $"{Expr}.Resources" : OwnDictionary;
+
+		// The lookup of `key` from here. The view and an application's own control are asked for their dictionary alone: a view
+		// that hot reload builds again is in a tree, and a FindResource would find what is above it there, which isn't above it
+		// when the application starts; and their class may have another FindResource.
+		public string Find(string key) => OwnDictionary is null
+			? $"{Expr}.FindResource({Quote(key)})"
+			: $"global::BinaryVibrance.Vysara.Generated.OwnResources.Find({Dictionary}, {Quote(key)})";
 	}
 
 	// The view's x:Name'd elements and their types, which a path from the view's root may start at (an {x:Bind}'s on the
@@ -633,7 +663,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		return false;
 	}
 
-	private static string? EmitElement(Gen gen, Scope scope, XElement el, bool isRoot = false)
+	private static string? EmitElement(Gen gen, Scope scope, XElement el, bool isRoot = false, bool isResource = false)
 	{
 		gen.Ct.ThrowIfCancellationRequested();
 
@@ -700,12 +730,27 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 
 		if (hasName)
 			scope.NamedElements[nameAttr!.Value] = (type, var);
-		if (var == "this" || IsOutsideVysara(gen, type))
+		var isFrameworkElement = gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(type, frameworkElement);
+		var ownCode = var == "this" || IsOutsideVysara(gen, type);
+		if (ownCode)
 			scope.FilledByCode.Add(var);
+		// This element is a resource owner for itself and its subtree only. A view whose base the generator can't see is taken for
+		// the element that it most likely is, and is asked at run time whether it is one.
+		var resourceDepth = scope.ResourceOwners.Count;
+		var isElement = isFrameworkElement || MayBeView(gen, type);
+		if (isElement)
+		{
+			scope.ResourceOwners.Add(new ResourceOwner(var, el)
+			{
+				Given = ownCode,
+				OwnDictionary = !ownCode ? null
+					: isFrameworkElement ? $"((global::BinaryVibrance.Vysara.FrameworkElement){var}).Resources"
+					: $"((object){var} as global::BinaryVibrance.Vysara.FrameworkElement)?.Resources",
+			});
+		}
 		RecordElementSource(gen, scope, el, type, var);
 
 		// The element carries its x:Name at run time, as in WinUI, which is what a diagnostics tool addresses it by.
-		var isFrameworkElement = gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(type, frameworkElement);
 		if (hasName && isFrameworkElement)
 			scope.Emit($"{var}.Name = {Quote(nameAttr!.Value)};");
 
@@ -718,7 +763,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		foreach (var attr in el.Attributes())
 		{
 			var attrNs = attr.Name.Namespace;
-			if (attr.IsNamespaceDeclaration || IsIgnorable(el, attrNs) || IsDirective(gen, el, attr, isRoot))
+			if (attr.IsNamespaceDeclaration || IsIgnorable(el, attrNs) || IsDirective(gen, el, attr, isRoot, named: true, keyed: isResource))
 				continue;
 			if (attrNs == ExtensionNs || attr.Name.LocalName.Contains('.'))
 			{
@@ -787,7 +832,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 			}
 
 			// {StaticResource key} / {x:Null} / {x:Static Owner.Member}
-			if (TryMarkupValue(gen, scope, attr, isFrameworkElement ? var : null, inner, prop.Type, name, out var markupCode))
+			if (TryMarkupValue(gen, scope, attr, isElement ? var : null, inner, prop.Type, name, out var markupCode))
 			{
 				if (markupCode is not null)
 					EmitSet(gen, scope, attr, type, var, prop, markupCode);
@@ -797,10 +842,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 			ReportUnsupportedMarkup(gen, attr, inner);
 		}
 
-		// Child elements flow into the type's content property ([ContentProperty], else the name convention). A
-		// <X.Resources> among them makes this element a resource owner for the rest of its subtree only.
+		// Child elements flow into the type's content property ([ContentProperty], else the name convention).
 		var content = ContainerKind(type);
-		var resourceDepth = scope.ResourceOwners.Count;
 		List<XElement>? stateGroups = null;
 		foreach (var childEl in el.Elements())
 		{
@@ -817,23 +860,25 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 				HandlePropertyElement(gen, scope, var, type, given, childEl);
 				continue;
 			}
-			// A child the content property can't take is reported here, not left to a C# error in generated code.
-			if (content is { } expected && ReportWrongChild(gen, type, expected, childEl))
-				continue;
-			if (content is { } filled && FindAnyProperty(type, filled.Name) is { } contentProperty)
+			// Where nothing takes a child, that is the mistake, and not what the child holds (the x:Key of a brush in a
+			// ResourceDictionary that is a resource itself).
+			if (content is not { } target)
 			{
-				if (filled.IsCollection)
+				gen.Report(NoContentModel, childEl, typeName, childEl.Name.LocalName);
+				continue;
+			}
+			// A child the content property can't take is reported here, not left to a C# error in generated code.
+			if (ReportWrongChild(gen, type, target, childEl))
+				continue;
+			if (FindAnyProperty(type, target.Name) is { } contentProperty)
+			{
+				if (target.IsCollection)
 					given.Add(contentProperty);
 				else
 					ReportIfGiven(gen, given, childEl, type, contentProperty);
 			}
-			var childVar = EmitElement(gen, scope, childEl);
-			if (childVar is null)
-				continue;
-			if (content is { } target)
+			if (EmitElement(gen, scope, childEl) is { } childVar)
 				scope.Emit(target.IsCollection ? $"{var}.{target.Name}.Add({childVar});" : $"{var}.{target.Name} = {childVar};");
-			else
-				gen.Report(NoContentModel, childEl, typeName, childEl.Name.LocalName);
 		}
 		// The visual states come after the children, so their storyboards can name the parts declared below them: WinUI
 		// markup puts a template root's states before its content.

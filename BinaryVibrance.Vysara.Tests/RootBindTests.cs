@@ -259,8 +259,8 @@ public sealed class RootBindTests
 	{
 		var text = Generated(Rows("""<TextBlock Text="{x:Bind Title}" />"""));
 
-		text.ShouldContain("(global::Demo.V __page, object? __item)");
-		System.Text.RegularExpressions.Regex.IsMatch(text, @"Factory = __item => __Template\d+\(this, __item\)").ShouldBeTrue();
+		text.ShouldContain("(global::Demo.V __page, global::System.Func<string, object?> __resources, object? __item)");
+		System.Text.RegularExpressions.Regex.IsMatch(text, @"Factory = __item => __Template\d+\(this, __resources\d+, __item\)").ShouldBeTrue();
 	}
 
 	[Test]
@@ -268,7 +268,7 @@ public sealed class RootBindTests
 	{
 		var text = Generated(Rows("""<ItemsControl ItemsSource="{x:Bind Tags}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="x:String"><TextBlock Text="{vysara:RootBind ViewModel.Caption}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>"""));
 
-		System.Text.RegularExpressions.Regex.IsMatch(text, @"Factory = __item => __Template\d+\(__page, __item\)").ShouldBeTrue();
+		System.Text.RegularExpressions.Regex.IsMatch(text, @"Factory = __item => __Template\d+\(__page, __resources, __item\)").ShouldBeTrue();
 	}
 
 	/// <summary>A RootBind is OneTime unless its Mode says otherwise, as an {x:Bind} is. The row's helper reads it as the row

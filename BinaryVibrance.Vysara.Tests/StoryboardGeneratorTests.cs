@@ -1,3 +1,5 @@
+using Microsoft.CodeAnalysis;
+
 namespace BinaryVibrance.Vysara.Tests;
 
 /// <summary>
@@ -441,6 +443,69 @@ public sealed class StoryboardGeneratorTests
 		diagnostic.Id.ShouldBe("VYSARA025");
 		diagnostic.GetMessage().ShouldStartWith($"Setting {property} twice");
 		xaml.Split('\n')[diagnostic.Location.GetLineSpan().StartLinePosition.Line].ShouldStartWith(animation.Split('\n')[1]);
+	}
+
+	// Animations of the box, each with `{0}` in the element that is to hold only others.
+	private const string InADoubleAnimation = "<DoubleAnimation Storyboard.TargetName=\"Box\" Storyboard.TargetProperty=\"Opacity\" To=\"1\">{0}</DoubleAnimation>";
+	private const string InDoubleKeyFrames = "<DoubleAnimationUsingKeyFrames Storyboard.TargetName=\"Box\" Storyboard.TargetProperty=\"Opacity\">{0}</DoubleAnimationUsingKeyFrames>";
+	private const string InObjectKeyFrames = "<ObjectAnimationUsingKeyFrames Storyboard.TargetName=\"Box\" Storyboard.TargetProperty=\"(UIElement.Visibility)\">{0}</ObjectAnimationUsingKeyFrames>";
+
+	/// <summary>Text, or an element in an easing function, whose properties are attributes, is reported on the line it is
+	/// on.</summary>
+	[Test]
+	[Arguments("<DoubleAnimation Storyboard.TargetName=\"Box\" Storyboard.TargetProperty=\"Opacity\" To=\"1\" />", "\nstray", "Text in <Storyboard>")]
+	[Arguments(InADoubleAnimation, "\nstray", "Text in <DoubleAnimation>")]
+	[Arguments(InADoubleAnimation, "<DoubleAnimation.EasingFunction><SineEase />\nstray</DoubleAnimation.EasingFunction>", "Text in <DoubleAnimation.EasingFunction>")]
+	[Arguments(InADoubleAnimation, "<DoubleAnimation.EasingFunction><SineEase>\nstray</SineEase></DoubleAnimation.EasingFunction>", "Text in <SineEase>")]
+	[Arguments(InADoubleAnimation, "<DoubleAnimation.EasingFunction><SineEase>\n<SineEase.EasingMode>EaseIn</SineEase.EasingMode></SineEase></DoubleAnimation.EasingFunction>", "<SineEase.EasingMode> in a SineEase")]
+	[Arguments(InADoubleAnimation, "<DoubleAnimation.EasingFunction><SineEase>\n<Border /></SineEase></DoubleAnimation.EasingFunction>", "<Border> in a SineEase")]
+	[Arguments(InDoubleKeyFrames, "<LinearDoubleKeyFrame KeyTime=\"0:0:1\" Value=\"1\" />\nstray", "Text in <DoubleAnimationUsingKeyFrames>")]
+	[Arguments(InDoubleKeyFrames, "<DoubleAnimationUsingKeyFrames.KeyFrames>\nstray<LinearDoubleKeyFrame KeyTime=\"0:0:1\" Value=\"1\" /></DoubleAnimationUsingKeyFrames.KeyFrames>", "Text in <DoubleAnimationUsingKeyFrames.KeyFrames>")]
+	[Arguments(InDoubleKeyFrames, "<EasingDoubleKeyFrame KeyTime=\"0:0:1\" Value=\"1\">\nstray</EasingDoubleKeyFrame>", "Text in <EasingDoubleKeyFrame>")]
+	[Arguments(InObjectKeyFrames, "<DiscreteObjectKeyFrame KeyTime=\"0\" Value=\"Collapsed\">\nstray</DiscreteObjectKeyFrame>", "Text in <DiscreteObjectKeyFrame>")]
+	public void What_a_storyboards_markup_holds_and_nothing_reads_is_VYSARA025_at_its_line(string animation, string content, string message)
+	{
+		var xaml = View(animation.Contains("{0}") ? string.Format(animation, content) : animation + content);
+		var diagnostic = XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldHaveSingleItem();
+		(diagnostic.Id, diagnostic.Severity).ShouldBe(("VYSARA025", DiagnosticSeverity.Error));
+		diagnostic.GetMessage().ShouldStartWith(message);
+		xaml.Split('\n')[diagnostic.Location.GetLineSpan().StartLinePosition.Line].ShouldStartWith(content.Split('\n')[1]);
+	}
+
+	/// <summary>Comments and design-time elements among them are skipped, as WinUI skips them.</summary>
+	[Test]
+	[Arguments(InADoubleAnimation, "{0}<DoubleAnimation.EasingFunction>{0}<SineEase>{0}</SineEase></DoubleAnimation.EasingFunction>")]
+	[Arguments(InDoubleKeyFrames, "{0}<EasingDoubleKeyFrame KeyTime=\"0:0:1\" Value=\"1\">{0}</EasingDoubleKeyFrame>")]
+	[Arguments(InDoubleKeyFrames, "<DoubleAnimationUsingKeyFrames.KeyFrames>{0}<LinearDoubleKeyFrame KeyTime=\"0:0:1\" Value=\"1\" /></DoubleAnimationUsingKeyFrames.KeyFrames>")]
+	[Arguments(InObjectKeyFrames, "{0}<DiscreteObjectKeyFrame KeyTime=\"0\" Value=\"Collapsed\">{0}</DiscreteObjectKeyFrame>")]
+	public void Comments_and_design_time_elements_in_a_storyboard_are_left_alone(string animation, string content)
+	{
+		const string ignored = "<!-- note --> <d:Note xmlns:d=\"urn:design\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" mc:Ignorable=\"d\">text</d:Note> ";
+		var xaml = View(string.Format(animation, string.Format(content, ignored)));
+		XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldBeEmpty();
+		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
+	}
+
+	/// <summary>WinUI makes a field for each named one and takes a key without a use for it; the state plays the same without
+	/// either.</summary>
+	[Test]
+	[Arguments("<DoubleAnimation\n{0} Storyboard.TargetName=\"Box\" Storyboard.TargetProperty=\"Opacity\" To=\"1\" />", "DoubleAnimation")]
+	[Arguments("<DoubleAnimation Storyboard.TargetName=\"Box\" Storyboard.TargetProperty=\"Opacity\" To=\"1\"><DoubleAnimation.EasingFunction><SineEase\n{0} /></DoubleAnimation.EasingFunction></DoubleAnimation>", "SineEase")]
+	[Arguments("<DoubleAnimationUsingKeyFrames Storyboard.TargetName=\"Box\" Storyboard.TargetProperty=\"Opacity\"><LinearDoubleKeyFrame\n{0} KeyTime=\"0:0:1\" Value=\"1\" /></DoubleAnimationUsingKeyFrames>", "LinearDoubleKeyFrame")]
+	[Arguments("<ObjectAnimationUsingKeyFrames Storyboard.TargetName=\"Box\" Storyboard.TargetProperty=\"(UIElement.Visibility)\"><DiscreteObjectKeyFrame\n{0} KeyTime=\"0\" Value=\"Collapsed\" /></ObjectAnimationUsingKeyFrames>", "DiscreteObjectKeyFrame")]
+	[Arguments(null, "Storyboard")]
+	public void An_x_Name_or_an_x_Key_in_a_storyboard_is_warned_of_at_its_line(string? animation, string on)
+	{
+		foreach (var directive in new[] { "x:Name", "x:Key" })
+		{
+			var attribute = $"{directive}=\"Fade\"";
+			var xaml = animation is null ? View("").Replace("<Storyboard>", $"<Storyboard\n{attribute}>") : View(string.Format(animation, attribute));
+			var diagnostic = XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldHaveSingleItem();
+			(diagnostic.Id, diagnostic.Severity).ShouldBe(("VYSARA013", DiagnosticSeverity.Warning));
+			diagnostic.GetMessage().ShouldStartWith($"Ignored {directive} 'Fade' on {on}, so ");
+			xaml.Split('\n')[diagnostic.Location.GetLineSpan().StartLinePosition.Line].ShouldStartWith(attribute);
+			XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
+		}
 	}
 
 	[Test]
