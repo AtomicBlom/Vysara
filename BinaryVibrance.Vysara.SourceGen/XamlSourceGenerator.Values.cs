@@ -386,12 +386,16 @@ partial class XamlSourceGenerator
 				return true;
 			}
 			var memberType = member switch { IFieldSymbol f => f.Type, IPropertySymbol p => p.Type, _ => null };
-			if (memberType is null || !gen.Compilation.ClassifyConversion(memberType, targetType).IsImplicit)
+			if (memberType is null || gen.Compilation.ClassifyConversion(memberType, targetType) is not { IsImplicit: true } conversion)
 			{
 				gen.Report(InvalidLiteral, attr, $"{{{inner}}}", propertyName, targetType.ToDisplayString(), $"a {targetType.Name}; '{reference}' is a {memberType?.Name ?? "member"}");
 				return true;
 			}
 			code = $"{Fq(member.ContainingType)}.{member.Name}";
+			// A setter or a key frame holds its value boxed, and boxing converts nothing, so a value that C# would convert on its
+			// way to the property (an int constant for a float) is cast.
+			if (!conversion.IsIdentity && !conversion.IsReference && !conversion.IsBoxing)
+				code = $"({Fq(targetType)}){code}";
 			return true;
 		}
 

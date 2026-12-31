@@ -61,6 +61,27 @@ public sealed class XamlMarkupGeneratorTests
 				public static readonly BinaryVibrance.Vysara.Media.Brush Accent = new BinaryVibrance.Vysara.Media.SolidColorBrush(BinaryVibrance.Vysara.HdrColor.FromRgb(1, 2, 3));
 				public static readonly BinaryVibrance.Vysara.HdrColor Ink = BinaryVibrance.Vysara.HdrColor.FromRgb(1, 2, 3);
 				public static float Gap => 6f;
+				public const int Count = 3;
+			}
+			// Ordinary properties with a helper named as an attached property's setter is, one of which only Tile can call, and
+			// attached properties with such a helper written first (Tip) and with no other setter (Kept).
+			public sealed class Tile : BinaryVibrance.Vysara.Controls.ContentControl
+			{
+				public static readonly BinaryVibrance.Vysara.DependencyProperty<Tile, string> HeaderProperty =
+					BinaryVibrance.Vysara.DependencyProperty.Register<Tile, string>("Header", new BinaryVibrance.Vysara.PropertyMetadata<Tile, string>());
+				public string Header { get => GetValue(HeaderProperty); set => SetValue(HeaderProperty, value); }
+				private static void SetHeader(BinaryVibrance.Vysara.Controls.TextBlock part, string text) => part.Text = text;
+				public static readonly BinaryVibrance.Vysara.DependencyProperty<Tile, string> FooterProperty =
+					BinaryVibrance.Vysara.DependencyProperty.Register<Tile, string>("Footer", new BinaryVibrance.Vysara.PropertyMetadata<Tile, string>());
+				public string Footer { get => GetValue(FooterProperty); set => SetValue(FooterProperty, value); }
+				internal static void SetFooter(BinaryVibrance.Vysara.Controls.TextBlock part, string text) => part.Text = text;
+				public static readonly BinaryVibrance.Vysara.DependencyProperty<Tile, string> TipProperty =
+					BinaryVibrance.Vysara.DependencyProperty.RegisterAttached<Tile, string>("Tip", new BinaryVibrance.Vysara.PropertyMetadata<Tile, string>());
+				private static void SetTip(BinaryVibrance.Vysara.Controls.TextBlock part, string text) => part.Text = text;
+				public static void SetTip(BinaryVibrance.Vysara.UIElement element, string value) => element.SetValue(TipProperty, value);
+				public static readonly BinaryVibrance.Vysara.DependencyProperty<Tile, string> KeptProperty =
+					BinaryVibrance.Vysara.DependencyProperty.RegisterAttached<Tile, string>("Kept", new BinaryVibrance.Vysara.PropertyMetadata<Tile, string>());
+				private static void SetKept(BinaryVibrance.Vysara.UIElement element, string value) => element.SetValue(KeptProperty, value);
 			}
 		}
 		""";
@@ -191,6 +212,115 @@ public sealed class XamlMarkupGeneratorTests
 		diagnostic.GetMessage().ShouldContain("'StrokeTrim.End'");
 		Line(diagnostic).ShouldBe(BodyLine);
 	}
+
+	[Test]
+	[Arguments("x:Key=\"S\" TargetType=\"Border\"", "'BinaryVibrance.Vysara.Controls.Border'")]
+	[Arguments("TargetType=\"Border\"", "'BinaryVibrance.Vysara.Controls.Border'")]
+	[Arguments("x:Key=\"S\" TargetType=\"FrameworkElement\"", "'BinaryVibrance.Vysara.FrameworkElement'")] // a TextBlock is one, but not every one is
+	public void An_attached_property_set_by_a_style_whose_TargetType_its_setter_does_not_take_is_VYSARA004_at_its_line(string style, string target)
+	{
+		var diagnostic = Fails($"""
+			<StackPanel.Resources>
+			  <Style {style}>
+			    <Setter Value="1"
+			            Property="vysara:TextEffects.OutlineThickness" />
+			  </Style>
+			</StackPanel.Resources>
+			""");
+		diagnostic.Id.ShouldBe("VYSARA004");
+		diagnostic.GetMessage().ShouldBe($"{target} has no settable property 'vysara:TextEffects.OutlineThickness'");
+		Line(diagnostic).ShouldBe(BodyLine + 3);
+	}
+
+	/// <summary>A view needn't name its base in its code-behind, the only half of it the generator sees. This view's is its
+	/// root's type; another view's can't be told, so what a style for it sets is let through.</summary>
+	[Test]
+	[Arguments("local:V", "Canvas.Left", true)]
+	[Arguments("local:Card", "Canvas.Left", true)]
+	[Arguments("local:V", "vysara:TextEffects.OutlineThickness", false)] // a ContentControl, so no TextBlock
+	public void A_style_for_a_view_whose_code_behind_names_no_base_sets_what_the_view_may_take(string type, string property, bool takes)
+	{
+		const string codeBehind = "namespace Demo { public partial class V { } public partial class Card { } }";
+		var xaml = $"""
+			<ContentControl xmlns="https://github.com/AtomicBlom/Vysara/ui"
+			                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			                xmlns:vysara="https://github.com/AtomicBlom/Vysara/extensions"
+			                xmlns:local="using:Demo"
+			                x:Class="Demo.V">
+			  <ContentControl.Resources>
+			    <Style TargetType="{type}"><Setter Property="{property}" Value="1" /></Style>
+			  </ContentControl.Resources>
+			</ContentControl>
+			""";
+		XamlGeneratorHarness.Run(xaml, codeBehind).DiagnosticIds().ShouldBe(takes ? [] : ["VYSARA004"]);
+		XamlGeneratorHarness.CompileErrors(xaml, codeBehind).ShouldBeEmpty();
+	}
+
+	/// <summary>Such a view can be a template's root, and is an element there, so it may have visual states.</summary>
+	[Test]
+	public void Visual_states_on_a_view_whose_code_behind_names_no_base()
+	{
+		var xaml = View(string.Format(InDataTemplate,
+			"<local:Card><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\" /></VisualStateManager.VisualStateGroups></local:Card>"));
+		XamlGeneratorHarness.Run(xaml, "namespace Demo { public partial class V { } public partial class Card { } }").Diagnostics.ShouldBeEmpty();
+	}
+
+	/// <summary>A static helper that takes something else, named as an attached property's setter is, is not taken for the
+	/// setter of an ordinary property, nor for an attached one's where only its owner can call it.</summary>
+	[Test]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"local:Tile\"><Setter Property=\"Header\" Value=\"a\" /></Style></StackPanel.Resources>")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"local:Tile\"><Setter Property=\"local:Tile.Header\" Value=\"a\" /></Style></StackPanel.Resources>")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"local:Tile\"><Setter Property=\"Footer\" Value=\"a\" /></Style></StackPanel.Resources>")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\"><Setter Property=\"local:Tile.Tip\" Value=\"a\" /></Style></StackPanel.Resources>")]
+	[Arguments("<Border local:Tile.Tip=\"a\" />")]
+	[Arguments("<local:Tile x:Name=\"T\"><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"S\"><VisualState.Setters><Setter Target=\"T.Header\" Value=\"a\" /><Setter Target=\"T.(local:Tile.Tip)\" Value=\"a\" /></VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></local:Tile>")]
+	public void A_helper_named_as_a_setter_is_does_not_stand_in_for_one(string body) =>
+		Generates(body);
+
+	[Test]
+	public void Visual_states_on_an_object_that_is_no_element_are_VYSARA004_at_their_line()
+	{
+		var diagnostic = Fails("""
+			<Border>
+			  <Border.Background>
+			    <SolidColorBrush>
+			      <VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G" /></VisualStateManager.VisualStateGroups>
+			    </SolidColorBrush>
+			  </Border.Background>
+			</Border>
+			""");
+		diagnostic.Id.ShouldBe("VYSARA004");
+		Line(diagnostic).ShouldBe(BodyLine + 3);
+	}
+
+	private const string InControlTemplate = "<ContentControl><ContentControl.Template><ControlTemplate>{0}</ControlTemplate></ContentControl.Template></ContentControl>";
+	private const string InDataTemplate = "<ContentPresenter><ContentPresenter.ContentTemplate><DataTemplate>{0}</DataTemplate></ContentPresenter.ContentTemplate></ContentPresenter>";
+	private const string InStyle = "<StackPanel.Resources><Style TargetType=\"TextBlock\">{0}</Style></StackPanel.Resources>";
+
+	/// <summary>An object a property's type can't hold is reported at the line of the element that gives it: an ordinary
+	/// property's, an attached one's, wherever it is written, and a style's <c>&lt;Setter.Value&gt;</c>.</summary>
+	[Test]
+	[Arguments("{0}", "<Border>\n<Border.Background><Border /></Border.Background>\n</Border>", "Border.Background (takes one Brush)")]
+	[Arguments("{0}", "<TextBlock>\n<vysara:TextEffects.OutlineBrush><Border /></vysara:TextEffects.OutlineBrush>\n</TextBlock>", "TextEffects.OutlineBrush (takes one Brush)")]
+	[Arguments("{0}", "<TextBlock>\n<vysara:TextEffects.OutlineThickness><Border /></vysara:TextEffects.OutlineThickness>\n</TextBlock>", "TextEffects.OutlineThickness (takes one Single)")]
+	[Arguments(InControlTemplate, "<TextBlock>\n<vysara:TextEffects.OutlineBrush><Border /></vysara:TextEffects.OutlineBrush>\n</TextBlock>", "TextEffects.OutlineBrush (takes one Brush)")]
+	[Arguments(InDataTemplate, "<TextBlock>\n<vysara:TextEffects.OutlineBrush><Border /></vysara:TextEffects.OutlineBrush>\n</TextBlock>", "TextEffects.OutlineBrush (takes one Brush)")]
+	[Arguments(InStyle, "<Setter Property=\"vysara:TextEffects.OutlineBrush\">\n<Setter.Value><Border /></Setter.Value>\n</Setter>", "Setter.Value (takes one value of vysara:TextEffects.OutlineBrush's type, BinaryVibrance.Vysara.Media.Brush?)")]
+	[Arguments(InStyle, "<Setter Property=\"Foreground\">\n<Setter.Value><Border /></Setter.Value>\n</Setter>", "Setter.Value (takes one value of Foreground's type, BinaryVibrance.Vysara.Media.Brush?)")]
+	public void An_object_the_property_cannot_hold_is_VYSARA020_at_its_line(string around, string body, string property)
+	{
+		var diagnostic = Fails(around.Replace("{0}", body));
+		diagnostic.Id.ShouldBe("VYSARA020");
+		diagnostic.GetMessage().ShouldContain($"'{property}'");
+		Line(diagnostic).ShouldBe(BodyLine + 1);
+	}
+
+	/// <summary>An element that names no type is reported as that, not as the wrong type for the property.</summary>
+	[Test]
+	[Arguments("<TextBlock><vysara:TextEffects.OutlineBrush><Nope /></vysara:TextEffects.OutlineBrush></TextBlock>")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"TextBlock\"><Setter Property=\"vysara:TextEffects.OutlineBrush\"><Setter.Value><Nope /></Setter.Value></Setter></Style></StackPanel.Resources>")]
+	public void An_object_of_no_known_type_for_an_attached_property_is_VYSARA003(string body) =>
+		Fails(body).Id.ShouldBe("VYSARA003");
 
 	[Test]
 	public void The_text_effects_set_on_a_text_block()
@@ -328,6 +458,8 @@ public sealed class XamlMarkupGeneratorTests
 	[Arguments("<Border HorizontalAlignment=\"{x:Static HorizontalAlignment.Right}\" />", ".HorizontalAlignment = global::BinaryVibrance.Vysara.HorizontalAlignment.Right;")]
 	[Arguments("<Border Background=\"{x:Static Demo.Palette.Accent}\" />", ".Background = global::Demo.Palette.Accent;")]
 	[Arguments("<Canvas><Border x:Name=\"S\" Canvas.Left=\"{x:Static local:Palette.Gap}\" /></Canvas>", "global::BinaryVibrance.Vysara.Controls.Canvas.SetLeft(S, global::Demo.Palette.Gap);")]
+	[Arguments("<StackPanel.Resources><Style TargetType=\"Border\"><Setter Property=\"Canvas.Left\" Value=\"{x:Static local:Palette.Count}\" /></Style></StackPanel.Resources>", "Value = (float)global::Demo.Palette.Count }")] // boxed, so C# converts nothing
+	[Arguments("<Border x:Name=\"S\"><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name=\"G\"><VisualState x:Name=\"A\"><VisualState.Setters><Setter Target=\"S.(Canvas.Left)\" Value=\"{x:Static local:Palette.Count}\" /></VisualState.Setters></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></Border>", ".Value = (float)global::Demo.Palette.Count;")]
 	public void Value_markup_resolves_at_compile_time(string body, string expected) =>
 		Generates(body).ShouldContain(expected);
 
@@ -351,6 +483,8 @@ public sealed class XamlMarkupGeneratorTests
 	[Arguments("<Grid><Border Grid.Bogus=\"1\" /></Grid>", "VYSARA004")]
 	[Arguments("<Border Nope.Row=\"1\" />", "VYSARA003")]
 	[Arguments("<Border vysara:Glow.Radius=\"wide\" />", "VYSARA012")]
+	[Arguments("<Border local:Tile.Kept=\"a\" />", "VYSARA004")] // its setter is private
+	[Arguments("<Border><local:Tile.Kept>a</local:Tile.Kept></Border>", "VYSARA004")]
 	public void A_bad_attached_property_is_an_error_not_a_warning(string body, string id)
 	{
 		var diagnostic = Fails(body);

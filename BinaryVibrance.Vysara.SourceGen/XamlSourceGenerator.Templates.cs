@@ -21,7 +21,7 @@ partial class XamlSourceGenerator
 		// The forms with a grammar of their own.
 		switch (prop)
 		{
-			case "VisualStateGroups" when owner == "VisualStateManager":
+			case "VisualStateGroups" when owner == "VisualStateManager" && (gen.FrameworkElementType is { } element && IsAssignableTo(ownerType, element) || BaseIsUnseen(gen, ownerType)):
 				EmitVisualStateGroups(gen, scope, ownerVar, propEl);
 				return;
 			case "Resources":
@@ -173,13 +173,16 @@ partial class XamlSourceGenerator
 	{
 		var children = ObjectChildren(propEl);
 		var text = TextContent(propEl);
+		var type = setter.Parameters[1].Type;
 		string? code = null;
 		if (children.Count == 0 && text is not null)
-			code = ConvertOrReport(gen, propEl, setter.Parameters[1].Type, text, propEl.Name.LocalName);
-		else if (children.Count == 1 && text is null)
+			code = ConvertOrReport(gen, propEl, type, text, propEl.Name.LocalName);
+		else if (children.Count != 1 || text is not null)
+			gen.Report(BadPropertyElement, propEl, $"{propEl.Name.LocalName} (takes one value)");
+		else if (FitsOrNamesNoType(gen, children[0], type))
 			code = EmitElement(gen, scope, children[0]);
 		else
-			gen.Report(BadPropertyElement, propEl, $"{propEl.Name.LocalName} (takes one value)");
+			gen.Report(BadPropertyElement, propEl, $"{propEl.Name.LocalName} (takes one {type.Name})");
 		if (code is not null)
 			EmitAttachedSet(gen, scope, propEl, owner, setter, ownerVar, code);
 	}
@@ -228,6 +231,14 @@ partial class XamlSourceGenerator
 		var ns = child.Name.Namespace == XNamespace.None ? Ui : child.Name.Namespace;
 		return ResolveType(gen.Compilation, ns, child.Name.LocalName) is { } childType
 			&& gen.Compilation.ClassifyConversion(childType, type).IsImplicit;
+	}
+
+	// Whether an object element is to be emitted as a value of `type`: it fits, or it names no type, which it reports itself
+	// as it is emitted.
+	private static bool FitsOrNamesNoType(Gen gen, XElement child, ITypeSymbol type)
+	{
+		var ns = child.Name.Namespace == XNamespace.None ? Ui : child.Name.Namespace;
+		return ResolveType(gen.Compilation, ns, child.Name.LocalName) is null || ChildFits(gen, child, type);
 	}
 
 	private static void EmitVisualStateGroups(Gen gen, Scope scope, string ownerVar, XElement propEl)
@@ -685,6 +696,13 @@ partial class XamlSourceGenerator
 				continue;
 			}
 			var (dp, valueType) = setterTarget;
+			// An attached property (Owner.Prop) the style's elements can't take, as on such an element (EmitAttachedProperty).
+			if (propName.Contains('.') && AttachedSetter(gen, dp.ContainingType, dp.Name.Substring(0, dp.Name.Length - "Property".Length)) is { } attached
+				&& !AttachesToStyled(gen, attached, targetType))
+			{
+				gen.Report(UnknownProperty, setterEl.Attribute("Property")!, targetType.ToDisplayString(), propName);
+				continue;
+			}
 
 			string? code;
 			if (valueEl is not null)
@@ -740,7 +758,12 @@ partial class XamlSourceGenerator
 			&& SymbolEqualityComparer.Default.Equals(valueType, gen.Compilation.GetTypeByMetadataName("BinaryVibrance.Vysara.Controls.ControlTemplate")))
 			return ControlTemplateValue(gen, children[0], targetType);
 		if (children.Count == 1 && text is null && children[0].Name.LocalName is not ("ControlTemplate" or "DataTemplate" or "ItemsPanelTemplate"))
-			return EmitElement(gen, scope, children[0]);
+		{
+			if (FitsOrNamesNoType(gen, children[0], valueType))
+				return EmitElement(gen, scope, children[0]);
+			gen.Report(BadPropertyElement, valueEl, $"Setter.Value (takes one value of {propertyName}'s type, {valueType.ToDisplayString()})");
+			return null;
+		}
 		gen.Report(BadPropertyElement, valueEl, "Setter.Value (takes one value or object; a ControlTemplate only for Template, and other templates are set with <X.ItemTemplate> and the like)");
 		return null;
 	}
