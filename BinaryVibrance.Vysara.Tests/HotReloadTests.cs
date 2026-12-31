@@ -138,6 +138,36 @@ public sealed class HotReloadTests
 		}
 	}
 
+	[Test]
+	public void Rebuild_gives_the_text_the_transformer_of_the_new_tree()
+	{
+		try
+		{
+			var host = FreshHost();
+			var view = new Sample.TextTransformerView();
+			view.InitializeComponent();
+			Show(host, view.Root);
+			var old = view.Wave;
+			old.ListenerCount.ShouldBe(1);
+
+			Reload(host, [typeof(Sample.TextTransformerView)]);
+			view.Wave.ShouldNotBeSameAs(old);
+			(old.ListenerCount, view.Wave.ListenerCount).ShouldBe((0, 1));
+
+			host.Render();
+			var before = host.DrawLists[0].Data.Vertices.ToArray();
+			view.Wave.Phase += 1f;
+			host.Tick(0.016, 0f, Viewport);
+			host.Render();
+			host.DrawLists[0].Data.Vertices.ToArray().ShouldNotBe(before);
+		}
+		finally
+		{
+			HotReload.Enabled = false;
+			HotReload.Reset();
+		}
+	}
+
 	// The view's resource brush, and a weak reference to its first user, read where no local of this frame outlives them.
 	[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
 	private static (Media.SolidColorBrush Accent, WeakReference First) ResourceBrushAndFirstUser(Sample.SharedBrushView view) =>

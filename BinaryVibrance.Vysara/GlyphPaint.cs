@@ -23,6 +23,18 @@ internal readonly struct GlyphPaint
 	/// directly draws nothing.</summary>
 	public bool Draws { get; private init; }
 
+	/// <summary>A colour of its own, faded by <paramref name="alpha"/>.</summary>
+	public static GlyphPaint Of(HdrColor color, float alpha) => new() { Draws = true, Color = color.ToPremultiplied(alpha) };
+
+	/// <summary>This paint with <paramref name="opacity"/> as much of it.</summary>
+	public GlyphPaint Faded(float opacity)
+	{
+		if (opacity >= 1f)
+			return this;
+		var color = Color.ToVector4() * opacity;
+		return this with { Color = PremultipliedHdrColor.FromPremultiplied(color.X, color.Y, color.Z, color.W), Opacity = Opacity * opacity };
+	}
+
 	/// <param name="brush">What to paint with, or null for nothing.</param>
 	/// <param name="size">The run's box, which a gradient is measured over.</param>
 	/// <param name="offset">How far the layer is moved, and a gradient with it.</param>

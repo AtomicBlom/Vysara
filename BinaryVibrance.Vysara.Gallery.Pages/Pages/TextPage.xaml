@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
 	Text: shaping through HarfBuzz (programming ligatures resolve to their contextual glyphs), text effects drawn from the
-	atlas's true-distance channel, and the type scale.
+	atlas's true-distance channel, highlighted ranges, letters drawn by a transformer, and the type scale.
 -->
 <Border xmlns="https://github.com/AtomicBlom/Vysara/ui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -65,6 +65,18 @@
 					</TextBlock.TextHighlighters>
 				</TextBlock>
 				<TextBlock Text="Two TextHighlighters on one text block, which is laid out as it was." Style="{x:Static local:GalleryTheme.Note}" />
+			</StackPanel>
+		</Border>
+
+		<TextBlock Text="Letters of their own" Style="{x:Static local:GalleryTheme.SectionHeading}" />
+		<Border Style="{x:Static local:GalleryTheme.Card}">
+			<StackPanel Orientation="Vertical">
+				<TextBlock Text="Every letter goes its own way." FontSize="26" Foreground="#ECEFF6" Margin="0,6,0,12">
+					<vysara:TextEffects.Transformer>
+						<local:WaveTransformer Height="0.22" />
+					</vysara:TextEffects.Transformer>
+				</TextBlock>
+				<TextBlock Text="A vysara:TextTransformer turns each one, and draws a soft copy behind it." Style="{x:Static local:GalleryTheme.Note}" />
 			</StackPanel>
 		</Border>
 

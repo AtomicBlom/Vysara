@@ -168,6 +168,7 @@ public sealed class XamlSubsetContractTests
 		("ScrollViewer's scroll bar visibilities and scroll modes", """<ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled" VerticalScrollMode="Auto" />"""),
 		("Width and Height Auto, as a value and as an animation's key", """<Border Width="Auto" Height="Auto" />""" + States("""<ObjectAnimationUsingKeyFrames Storyboard.TargetName="Box" Storyboard.TargetProperty="(FrameworkElement.Width)"><DiscreteObjectKeyFrame KeyTime="0" Value="Auto" /></ObjectAnimationUsingKeyFrames>""")),
 		("durations in WinUI's grammar", States("""<DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="Opacity" To="0.5" Duration="0:0:0.25" BeginTime="00:00:01.5" /><DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="(Canvas.Left)" To="5" Duration="0" /><DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="(Canvas.Top)" To="5" Duration="1.02:03" BeginTime="0:00" />""")),
+		("vysara:TextEffects.Transformer, with a transformer of the application's own, shared, bound, from a style and animated", """<StackPanel.Resources><local:Wave x:Key="Shared" Phase="2" /><Style x:Key="Waving" TargetType="TextBlock"><Setter Property="vysara:TextEffects.Transformer"><Setter.Value><local:Wave /></Setter.Value></Setter></Style></StackPanel.Resources><TextBlock x:Name="Line" Text="Go"><vysara:TextEffects.Transformer><local:Wave x:Name="Own" Phase="{x:Bind Volume, Mode=OneWay}" /></vysara:TextEffects.Transformer></TextBlock><TextBlock Style="{StaticResource Waving}" /><TextBlock vysara:TextEffects.Transformer="{StaticResource Shared}" /><ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A" /><VisualState x:Name="B"><Storyboard><DoubleAnimation Storyboard.TargetName="Own" Storyboard.TargetProperty="Phase" To="3" /><DoubleAnimation Storyboard.TargetName="Line" Storyboard.TargetProperty="(vysara:TextEffects.Transformer).(local:Wave.Phase)" To="3" /></Storyboard></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>"""),
 		("vysara:TextEffects", """<TextBlock x:Name="Title" Text="Go" vysara:TextEffects.OutlineThickness="0.08" vysara:TextEffects.OutlineBrush="Black" vysara:TextEffects.ShadowOffset="0.05,0.1" vysara:TextEffects.ShadowSoftness="0.2" vysara:TextEffects.ShadowBrush="#80000000" /><ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A" /><VisualState x:Name="B"><Storyboard><DoubleAnimation Storyboard.TargetName="Title" Storyboard.TargetProperty="(vysara:TextEffects.OutlineThickness)" To="0.12" /><ColorAnimation Storyboard.TargetName="Title" Storyboard.TargetProperty="(vysara:TextEffects.OutlineBrush).(SolidColorBrush.Color)" To="Red" /></Storyboard></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>"""),
 	];
 
@@ -344,6 +345,14 @@ public sealed class XamlSubsetContractTests
 			{
 				public static Vm Current { get; } = new();
 				public static float Level { get; set; }
+			}
+			public sealed class Wave : BinaryVibrance.Vysara.Extensions.TextTransformer
+			{
+				public static readonly BinaryVibrance.Vysara.DependencyProperty<Wave, float> PhaseProperty =
+					BinaryVibrance.Vysara.DependencyProperty.Register("Phase", new BinaryVibrance.Vysara.PropertyMetadata<Wave, float> { Invalidates = BinaryVibrance.Vysara.InvalidationFlags.Render });
+				public float Phase { get => GetValue(PhaseProperty); set => SetValue(PhaseProperty, value); }
+				public override void Transform(in BinaryVibrance.Vysara.Composition.GlyphPlacement glyph, System.Collections.Generic.List<BinaryVibrance.Vysara.Composition.GlyphAppearance> appearances) =>
+					appearances.Add(new BinaryVibrance.Vysara.Composition.GlyphAppearance());
 			}
 			public sealed class Shape2 : BinaryVibrance.Vysara.Controls.ContentControl
 			{
