@@ -328,6 +328,65 @@ public sealed class XamlMarkupGeneratorTests
 			.ShouldBeEmpty();
 	}
 
+	// Views whose code-behind names no base (Card), and does (Named), a class that derives from the first, and one that isn't
+	// partial, so that it is no view's.
+	private const string Views = """
+		namespace Demo
+		{
+			public partial class V { }
+			public partial class Card { }
+			public class BigCard : Card { }
+			public partial class Named : BinaryVibrance.Vysara.Controls.ContentControl { }
+			public class Plain { }
+		}
+		""";
+
+	private static string NameTheBase(string view) =>
+		$"; if {view} is a view, name its base class in its code-behind, which is all that another view sees of it (partial class {view} : ContentControl, for a <ContentControl> root)";
+
+	/// <summary>Such a view is no element that another view can hold, and has none of its base's properties, as far as the
+	/// generator can see: the error says to name the base.</summary>
+	[Test]
+	[Arguments("<local:Card />", "VYSARA026", "'StackPanel' cannot hold a Card: its Children takes a UIElement")]
+	[Arguments("<StackPanel.Children><local:Card Width=\"10\" /></StackPanel.Children>", "VYSARA026", "'StackPanel' cannot hold a Card: its Children takes a UIElement")]
+	[Arguments("<local:BigCard />", "VYSARA026", "'StackPanel' cannot hold a BigCard: its Children takes a UIElement")]
+	[Arguments("<local:Card Width=\"10\" />", "VYSARA004", "'Demo.Card' has no settable property 'Width'")]
+	[Arguments("<local:BigCard Width=\"10\" />", "VYSARA004", "'Demo.BigCard' has no settable property 'Width'")]
+	[Arguments("<local:Card Grid.Row=\"1\" />", "VYSARA004", "'Demo.Card' has no settable property 'Grid.Row'")]
+	[Arguments("<local:Card><local:Card.Width>10</local:Card.Width></local:Card>", "VYSARA004", "'Demo.Card' has no settable property 'Width'")]
+	[Arguments("<local:Card><FrameworkElement.Width>10</FrameworkElement.Width></local:Card>", "VYSARA004", "'Demo.Card' has no settable property 'FrameworkElement.Width'")]
+	[Arguments("<local:Card><Grid.Row>1</Grid.Row></local:Card>", "VYSARA004", "'Demo.Card' has no settable property 'Grid.Row'")]
+	public void An_error_that_a_views_unnamed_base_may_be_the_reason_for_says_to_name_it(string body, string id, string message)
+	{
+		var xaml = View(id == "VYSARA026" ? body : string.Format(InDataTemplate, body));
+		var diagnostic = XamlGeneratorHarness.Run(xaml, Views).Diagnostics.ShouldHaveSingleItem();
+		diagnostic.Id.ShouldBe(id);
+		diagnostic.GetMessage().ShouldBe(message + NameTheBase("Card"));
+		Line(diagnostic).ShouldBe(BodyLine);
+	}
+
+	/// <summary>It doesn't where naming one would not help: the class is no view's, has a base that is seen, or could only take
+	/// what is asked of it by being of a sealed type.</summary>
+	[Test]
+	[Arguments("<local:Plain />", "VYSARA026", "'StackPanel' cannot hold a Plain: its Children takes a UIElement")]
+	[Arguments("<local:Named Nope=\"10\" />", "VYSARA004", "'Demo.Named' has no settable property 'Nope'")]
+	[Arguments("<local:Card><Grid.Resources /></local:Card>", "VYSARA004", "'Demo.Card' has no settable property 'Grid.Resources'")]
+	public void An_error_that_a_views_base_is_not_the_reason_for_says_nothing_of_it(string body, string id, string message)
+	{
+		var diagnostic = XamlGeneratorHarness.Run(View(id == "VYSARA026" ? body : string.Format(InDataTemplate, body)), Views).Diagnostics.ShouldHaveSingleItem();
+		diagnostic.Id.ShouldBe(id);
+		diagnostic.GetMessage().ShouldBe(message);
+	}
+
+	/// <summary>With its base named, a view is held and has its properties set.</summary>
+	[Test]
+	public void A_view_whose_code_behind_names_its_base_is_used_as_an_element()
+	{
+		var xaml = View("<local:Named Width=\"10\" Grid.Row=\"1\" />");
+		XamlGeneratorHarness.Run(xaml, Views).Diagnostics.ShouldBeEmpty();
+		XamlGeneratorHarness.CompileErrors(xaml, Views).ShouldBeEmpty();
+	}
+
 	/// <summary>A static helper that takes something else, named as an attached property's setter is, is not taken for the
 	/// setter of an ordinary property, nor for an attached one's where only its owner can call it.</summary>
 	[Test]

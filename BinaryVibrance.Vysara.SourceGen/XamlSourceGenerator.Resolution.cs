@@ -6,6 +6,7 @@ using System.Xml.Linq;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
 namespace BinaryVibrance.Vysara.SourceGen;
@@ -641,7 +642,8 @@ partial class XamlSourceGenerator
 			|| ResolveType(gen.Compilation, child.Name.Namespace == XNamespace.None ? Ui : child.Name.Namespace, child.Name.LocalName) is not { } childType
 			|| types.Any(type => gen.Compilation.ClassifyConversion(childType, type).IsImplicit))
 			return false;
-		gen.Report(WrongChildType, child, owner.Name, childType.Name, target.Name, string.Join(" or ", types.Select(static type => type.Name)));
+		var hint = types.All(static type => type.IsSealed) ? "" : NameTheBase(gen, childType);
+		gen.Report(WrongChildType, child, owner.Name, childType.Name, target.Name, string.Join(" or ", types.Select(static type => type.Name)) + hint);
 		return true;
 	}
 
@@ -705,7 +707,7 @@ partial class XamlSourceGenerator
 		}
 		if (!AttachesTo(setter, targetType))
 		{
-			gen.Report(UnknownProperty, attr, targetType.ToDisplayString(), local);
+			ReportUnknownProperty(gen, attr, targetType, local, setter.Parameters[0].Type);
 			return;
 		}
 		ReportIfGiven(gen, given, attr, targetType, setter);
@@ -781,6 +783,24 @@ partial class XamlSourceGenerator
 		while (last.BaseType is { SpecialType: not SpecialType.System_Object } named)
 			last = named;
 		return last.BaseType is not null && SymbolEqualityComparer.Default.Equals(last.ContainingAssembly, gen.Compilation.Assembly) ? last : null;
+	}
+
+	// What an error about `type` adds where the reason for it may be that the generator can't see the base of a view: how to
+	// name it. Empty where every base is seen, and for a class that isn't partial, which is no view's.
+	private static string NameTheBase(Gen gen, INamedTypeSymbol type) =>
+		WithUnseenBase(gen, type) is { } view
+			&& view.DeclaringSyntaxReferences.Any(r => r.GetSyntax(gen.Ct) is TypeDeclarationSyntax declaration && declaration.Modifiers.Any(SyntaxKind.PartialKeyword))
+			? $"; if {view.Name} is a view, name its base class in its code-behind, which is all that another view sees of it (partial class {view.Name} : ContentControl, for a <ContentControl> root)"
+			: "";
+
+	// Report that `type` has no settable property `property`. `holder` is the type that has it, or that it is attached to,
+	// where the markup says: no view is of a sealed one, so naming a base would not help.
+	private static void ReportUnknownProperty(Gen gen, XObject at, INamedTypeSymbol type, string property, ITypeSymbol? holder = null)
+	{
+		if (holder is not { IsSealed: true } && NameTheBase(gen, type) is { Length: > 0 } hint)
+			gen.Report(UnknownPropertyOfView, at, type.ToDisplayString(), property, hint);
+		else
+			gen.Report(UnknownProperty, at, type.ToDisplayString(), property);
 	}
 
 	// The static Set<Prop>(target, value) an attached property `Owner.Prop` is set through, with the owner resolved in XML

@@ -65,6 +65,9 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		"'{0}' is not a known Vysara type (the default XAML namespace maps BinaryVibrance.Vysara.Controls, BinaryVibrance.Vysara, BinaryVibrance.Vysara.Media, BinaryVibrance.Vysara.Shapes, BinaryVibrance.Vysara.Documents and BinaryVibrance.Vysara.Animation)", "Vysara", DiagnosticSeverity.Error, true);
 	private static readonly DiagnosticDescriptor UnknownProperty = new("VYSARA004", "Unknown property",
 		"'{0}' has no settable property '{1}'", "Vysara", DiagnosticSeverity.Error, true);
+	// As above, for a property that a base the generator can't see may have, with what to do about it.
+	private static readonly DiagnosticDescriptor UnknownPropertyOfView = new("VYSARA004", "Unknown property",
+		"'{0}' has no settable property '{1}'{2}", "Vysara", DiagnosticSeverity.Error, true);
 	private static readonly DiagnosticDescriptor UnsupportedProperty = new("VYSARA005", "Unsupported property type",
 		"Property '{0}' of type '{1}' is outside the XAML subset (string / numeric / bool / enum)", "Vysara", DiagnosticSeverity.Error, true);
 	private static readonly DiagnosticDescriptor NoContentModel = new("VYSARA006", "Element cannot hold children",
@@ -747,7 +750,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 			}
 
 			var prop = FindProperty(type, name);
-			if (prop is null) { gen.Report(UnknownProperty, attr, typeName, name); continue; }
+			if (prop is null) { ReportUnknownProperty(gen, attr, type, name); continue; }
 			if (UnassignableReason(gen, prop, type, var == "this") is { } unassignable)
 			{
 				gen.Report(OutsideSubset, attr, $"Setting {type.Name}.{name}", unassignable);

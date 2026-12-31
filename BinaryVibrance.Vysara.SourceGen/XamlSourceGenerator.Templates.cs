@@ -77,18 +77,18 @@ partial class XamlSourceGenerator
 				EmitAttachedPropertyElement(gen, scope, ownerVar, named!, setter, propEl);
 			}
 			else
-				gen.Report(UnknownProperty, propEl, ownerType.ToDisplayString(), propEl.Name.LocalName);
+				ReportUnknownProperty(gen, propEl, ownerType, localName, setter.Parameters[0].Type);
 			return;
 		}
 
 		if (named is not null && FindAnyProperty(named, prop) is not null)
-			gen.Report(UnknownProperty, propEl, ownerType.ToDisplayString(), localName); // Owner has it, but this object is no Owner
+			ReportUnknownProperty(gen, propEl, ownerType, localName, named); // Owner has it, but this object is no Owner
 		else if (!isOwner && ns == ExtensionNs)
 			gen.Report(UnknownExtensionMember, propEl, localName);
 		else if (named is null)
 			gen.Report(UnknownElement, propEl, owner);
 		else
-			gen.Report(UnknownProperty, propEl, named.ToDisplayString(), prop);
+			ReportUnknownProperty(gen, propEl, named, prop);
 	}
 
 	// The template that a property element for `member` holds, which has a grammar of its own: the one its name stands for,
