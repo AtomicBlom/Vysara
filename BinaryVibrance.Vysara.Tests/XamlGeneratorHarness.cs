@@ -97,6 +97,20 @@ internal static class XamlGeneratorHarness
 		return [.. withGenerated.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)];
 	}
 
+	/// <summary>Run the generator, compile what it writes with <paramref name="codeBehind"/>, and load the result, for a test
+	/// of what a view does at run time that this project's own build can't hold, since the generator reports it.</summary>
+	public static System.Reflection.Assembly Load(string xaml, string codeBehind)
+	{
+		var (driver, compilation) = Create(xaml, codeBehind);
+		driver.RunGeneratorsAndUpdateCompilation(compilation, out var generated, out _);
+		using var image = new System.IO.MemoryStream();
+		var emitted = generated.Emit(image);
+		if (!emitted.Success)
+			throw new InvalidOperationException(string.Join("\n", emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+		image.Position = 0;
+		return new System.Runtime.Loader.AssemblyLoadContext(AssemblyName, isCollectible: true).LoadFromStream(image);
+	}
+
 	/// <summary>Run the generator over several .xaml views in one compilation — e.g. to prove hint-name uniqueness.</summary>
 	public static GeneratorDriverRunResult RunMany((string Path, string Xaml)[] files, string? codeBehind = null)
 	{

@@ -126,6 +126,10 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 	// reported where it is written instead.
 	private static readonly DiagnosticDescriptor BindingsNameTaken = new("VYSARA032", "Name taken from the view's Bindings",
 		"{0} takes the name Bindings, which a view with {{x:Bind}}s gives the member holding them, as WinUI's does; rename it", "Vysara", DiagnosticSeverity.Error, true);
+	private static readonly DiagnosticDescriptor LateResource = new("VYSARA033", "Resource written after its use",
+		"{{StaticResource {0}}} finds nothing: {1}", "Vysara", DiagnosticSeverity.Error, true);
+	private static readonly DiagnosticDescriptor LateResourceUnlessFromCode = new("VYSARA034", "Resource written after its use, unless C# supplies it",
+		"{{StaticResource {0}}} finds nothing unless C# supplies one: {1}", "Vysara", DiagnosticSeverity.Warning, true);
 
 	// The x: directives Vysara reads, and where: x:Name on any element (and on a visual state or group), x:FieldModifier
 	// beside it, x:Key on a resource, x:Class on the root and x:DataType on a DataTemplate. x:Uid is ignored with a
@@ -367,7 +371,7 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// The markup ancestors (and the current element) whose <X.Resources> are emitted, outermost first: where a
 		// {StaticResource} finds its key. One written after an element or a template isn't there for it, as in WinUI. A control
 		// template starts with the templated control.
-		public List<string> ResourceOwners { get; init; } = [];
+		public List<ResourceOwner> ResourceOwners { get; init; } = [];
 		// The keyed resources written so far in this scope, which a style's BasedOn is checked against (UnfitBase).
 		public List<KeyedResource> KeyedResources { get; } = [];
 		// The elements whose merged dictionaries have been cleared to be built afresh, so a second place that adds some keeps
@@ -376,6 +380,13 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		// In a DataTemplate or an ItemsPanelTemplate, the delegate its factory is given to find the resources of the elements
 		// the template is written inside (EmitOuterResources); null where none of them has any, and in the other scopes.
 		public string? OuterResources { get; init; }
+		// The elements built here whose resources C# may fill before the markup does: the view itself, by its code-behind or its
+		// base class before InitializeComponent, an application's own control, by its constructor, and any element that an
+		// application's attached property or a style has been set on (NoteCodeRuns). The markup can't tell which keys those hold.
+		public HashSet<string> FilledByCode { get; } = [];
+		// The scope a DataTemplate or an ItemsPanelTemplate is written in, whose owners its OuterResources ask; null for the
+		// other scopes, a ControlTemplate's among them, since its keys are found from the control it is applied to.
+		public Scope? Outer { get; init; }
 		public bool IsTemplate { get; init; }
 		public bool IsControlTemplate { get; init; }
 		// The {x:Bind}/{TemplateBinding} data-root expression (e.g. "__data" / "__tc") and its type, for a template.
@@ -392,6 +403,13 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 
 		// Append a statement at InitializeComponent / factory-body indentation (both are two tabs deep).
 		public void Emit(string statement) => Body.AppendLine("\t\t" + statement);
+	}
+
+	// An element with resources of its own: the expression that reaches it, its markup, and the keys its dictionary has been
+	// given so far, in the order the markup writes them.
+	private sealed record ResourceOwner(string Expr, XElement Markup)
+	{
+		public HashSet<string> Added { get; } = [];
 	}
 
 	// The view's x:Name'd elements and their types, which a path from the view's root may start at (an {x:Bind}'s on the
@@ -679,6 +697,8 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 
 		if (hasName)
 			scope.NamedElements[nameAttr!.Value] = (type, var);
+		if (var == "this" || IsOutsideVysara(gen, type))
+			scope.FilledByCode.Add(var);
 		RecordElementSource(gen, scope, el, type, var);
 
 		// The element carries its x:Name at run time, as in WinUI, which is what a diagnostics tool addresses it by.
