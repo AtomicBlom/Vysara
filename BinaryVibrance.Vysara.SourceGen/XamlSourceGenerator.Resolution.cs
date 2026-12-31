@@ -106,12 +106,15 @@ partial class XamlSourceGenerator
 		{
 			if (attr.IsNamespaceDeclaration || attr.Name.Namespace == X)
 				continue;
-			// An {x:Bind} or a {vysara:RootBind} on any property, an attached one included (a vysara: one too), is pushed into
-			// the element later, through a field. Foreign and design-time attributes are skipped, so they make none.
-			if ((attr.Name.Namespace == XNamespace.None || attr.Name.Namespace == ExtensionNs)
-				&& IsMarkup(attr.Value, out var inner) && (inner.TrimStart().StartsWith("x:Bind") || ParseRootBind(el, inner) is not null))
+			// An {x:Bind} or a {vysara:RootBind} on any property, an attached one included (a vysara: one and the application's own
+			// too), is pushed into the element later, through a field. Foreign and design-time attributes are skipped, so they
+			// make none.
+			var ns = attr.Name.Namespace;
+			if ((ns == XNamespace.None || HasTypes(ns) && attr.Name.LocalName.Contains('.'))
+				&& IsMarkup(attr.Value, out var inner) && (inner.TrimStart().StartsWith("x:Bind") || ParseRootBind(el, inner) is not null)
+				&& !IsIgnorable(el, ns))
 				return true;
-			if (attr.Name.Namespace != XNamespace.None || attr.Name.LocalName.Contains('.'))
+			if (ns != XNamespace.None || attr.Name.LocalName.Contains('.'))
 				continue;
 			if (FindEvent(type, attr.Name.LocalName) is not null)
 				return true;
@@ -521,6 +524,10 @@ partial class XamlSourceGenerator
 			? c.GetTypeByMetadataName($"{ns.NamespaceName.Substring(UsingScheme.Length)}.{name}")
 			: null;
 	}
+
+	// Whether ResolveType finds types in `ns`; an XML namespace that it finds none in is foreign.
+	private static bool HasTypes(XNamespace ns) =>
+		ns == Ui || ns == ExtensionNs || ns.NamespaceName.StartsWith(UsingScheme, StringComparison.Ordinal);
 
 	// Whether markup in `ns` is ignorable where `context` sits: the markup-compatibility namespace itself, or one whose
 	// prefix an mc:Ignorable on `context` or an ancestor lists (typically the d: design-time namespace).

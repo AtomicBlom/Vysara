@@ -204,6 +204,52 @@ public sealed class XamlBindingTwoWayTests
 		text.ShouldContain("FindResource(\"MyStyle\")");
 	}
 
+	/// <summary>A {StaticResource} that has nothing to ask, on an object that is no element with no resources above it, is a
+	/// null that C# takes without a warning, whether or not the property is nullable, and whatever overloads its setter
+	/// has.</summary>
+	[Test]
+	[Arguments("Fill")]
+	[Arguments("Solid")]
+	[Arguments("Any")]
+	[Arguments("Level")]
+	[Arguments("local:Palette.Paint")]
+	public void StaticResource_with_nothing_to_ask_compiles_without_a_warning(string property)
+	{
+		var xaml = $$"""
+			<StackPanel xmlns="https://github.com/AtomicBlom/Vysara/ui"
+			            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+			            xmlns:local="using:Demo"
+			            x:Class="Demo.V">
+			    <ContentControl><local:Stock {{property}}="{StaticResource Ink}" /></ContentControl>
+			</StackPanel>
+			""";
+
+		const string codeBehind = """
+			#nullable enable
+			using BinaryVibrance.Vysara.Media;
+			namespace Demo
+			{
+			    public partial class V { }
+			    public sealed class Stock
+			    {
+			        public Brush? Fill { get; set; }
+			        public Brush Solid { get; set; } = new SolidColorBrush();
+			        public object? Any { get; set; }
+			        public float? Level { get; set; }
+			    }
+			    public static class Palette
+			    {
+			        public static void SetPaint(Stock stock, Brush? value) { }
+			        public static void SetPaint(Stock stock, string value) { }
+			    }
+			}
+			""";
+
+		XamlGeneratorHarness.Run(xaml, codeBehind).Diagnostics.ShouldBeEmpty();
+		XamlGeneratorHarness.CompileErrors(xaml, codeBehind).ShouldBeEmpty();
+		XamlGeneratorHarness.CompileWarnings(xaml, codeBehind).ShouldBeEmpty();
+	}
+
 	[Test]
 	public void StaticResource_does_not_emit_VYSARA007_unsupported_markup()
 	{
