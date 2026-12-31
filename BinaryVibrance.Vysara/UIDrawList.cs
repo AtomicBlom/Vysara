@@ -263,23 +263,27 @@ internal sealed class UIDrawList
 	/// neighbouring glyph.
 	/// </para>
 	/// <para>
-	/// With a <paramref name="gradient"/> the glyphs are painted by it instead of <paramref name="color"/>: each glyph quad
-	/// is cut where the gradient's colour stops being linear (<see cref="GradientSplitter"/>), its pieces keeping their
-	/// atlas uv, so text takes a gradient exactly, as rectangles do. A shadow's gradient moves with the shadow.
+	/// The glyphs are painted by <paramref name="brush"/>, faded by <paramref name="alpha"/>, and in the fill by the run's
+	/// <see cref="GlyphRunContent.Highlights"/> instead where one covers the character a glyph comes from. A colour paints per
+	/// vertex. With a gradient each glyph quad is cut where the gradient's colour stops being linear
+	/// (<see cref="GradientSplitter"/>), its pieces keeping their atlas uv, so text takes a gradient exactly, as rectangles
+	/// do. A shadow's gradient moves with the shadow.
 	/// </para>
 	/// </summary>
-	public void AddGlyphRun(GlyphRunContent run, PremultipliedHdrColor color, in Matrix3x2 matrix, in Rect clip,
-		CompositionGradientBrush? gradient = null, in GradientLine line = default, float opacity = 1f, GlyphLayer layer = GlyphLayer.Fill)
+	public void AddGlyphRun(GlyphRunContent run, CompositionBrush? brush, in Matrix3x2 matrix, float alpha, in Rect clip, GlyphLayer layer)
 	{
 		var text = run.Text;
 		if (clip.IsEmpty || string.IsNullOrEmpty(text))
 			return;
 		var font = run.Font;
 		var fontSize = run.FontSize;
+		var offset = layer == GlyphLayer.Shadow ? run.ShadowOffset * fontSize : Vector2.Zero;
+		var paint = GlyphPaint.Of(brush, run.Size, offset, alpha);
+		var isHighlighted = layer == GlyphLayer.Fill && run.Highlights.Count > 0;
+		if (!paint.Draws && !isHighlighted)
+			return;
 		var screenPxRange = font.ScreenPxRange(fontSize * TransformStretch.Of(matrix).Smallest);
-		var offset = Vector2.Zero;
 		float bias = 0f, softness = 0f;
-		var paintLine = line;
 		switch (layer)
 		{
 			case GlyphLayer.Outline:
@@ -290,9 +294,7 @@ internal sealed class UIDrawList
 					return; // no outline, or text so small the field cannot hold one past the ramp
 				break;
 			case GlyphLayer.Shadow:
-				offset = run.ShadowOffset * fontSize;
 				softness = MathF.Min(MathF.Max(run.ShadowSoftness / font.DistanceRangeEm, 0f), 1f);
-				paintLine = line.Offset(offset);
 				break;
 		}
 		var slot = SlotFor(font.Image);
@@ -307,6 +309,7 @@ internal sealed class UIDrawList
 		var lines = shaped.Lines;
 		Span<Vector2> corners = stackalloc Vector2[4];
 		Span<Vector2> uvs = stackalloc Vector2[4];
+		var painted = default(GlyphHighlight); // the characters that paint is for, where some have their own
 		for (var l = 0; l < lines.Count; l++)
 		{
 			// Each line is placed across the run's width by its alignment, a line height below the one before.
@@ -316,6 +319,13 @@ internal sealed class UIDrawList
 			for (var i = shapedLine.FirstGlyph; i < shapedLine.FirstGlyph + shapedLine.GlyphCount; i++)
 			{
 				var sg = glyphs[i];
+				if (isHighlighted && (sg.Cluster < painted.Start || sg.Cluster >= painted.End))
+				{
+					painted = run.PaintAt(sg.Cluster);
+					paint = GlyphPaint.Of(painted.Brush, run.Size, offset, alpha);
+				}
+				if (!paint.Draws)
+					continue;
 				var g = sg.Glyph; // the shaper omits zero-geometry glyphs, so every entry draws a quad
 				var penX = (sg.PenXEm + sg.XOffsetEm) * fontSize + lineX;
 				var x0 = penX + g.PlaneLeft * fontSize;
@@ -323,21 +333,21 @@ internal sealed class UIDrawList
 				var y0 = baselineY + (sg.YOffsetEm + g.PlaneTop) * fontSize;
 				var y1 = baselineY + (sg.YOffsetEm + g.PlaneBottom) * fontSize;
 
-				if (gradient is not null)
+				if (paint.Gradient is { } gradient)
 				{
 					corners[0] = new Vector2(x0, y0); uvs[0] = new Vector2(g.U0, g.V0);
 					corners[1] = new Vector2(x1, y0); uvs[1] = new Vector2(g.U1, g.V0);
 					corners[2] = new Vector2(x1, y1); uvs[2] = new Vector2(g.U1, g.V1);
 					corners[3] = new Vector2(x0, y1); uvs[3] = new Vector2(g.U0, g.V1);
-					GradientSplitter.AddPolygon(this, corners, uvs, gradient, paintLine, opacity, matrix, UIPrimKind.Glyph, @params, clip, slot);
+					GradientSplitter.AddPolygon(this, corners, uvs, gradient, paint.Line, paint.Opacity, matrix, UIPrimKind.Glyph, @params, clip, slot);
 					continue;
 				}
 
 				var first = ReserveVertices(4);
-				AddVertex(new Vector2(x0, y0), new Vector2(g.U0, g.V0), matrix, color, @params);
-				AddVertex(new Vector2(x1, y0), new Vector2(g.U1, g.V0), matrix, color, @params);
-				AddVertex(new Vector2(x1, y1), new Vector2(g.U1, g.V1), matrix, color, @params);
-				AddVertex(new Vector2(x0, y1), new Vector2(g.U0, g.V1), matrix, color, @params);
+				AddVertex(new Vector2(x0, y0), new Vector2(g.U0, g.V0), matrix, paint.Color, @params);
+				AddVertex(new Vector2(x1, y0), new Vector2(g.U1, g.V0), matrix, paint.Color, @params);
+				AddVertex(new Vector2(x1, y1), new Vector2(g.U1, g.V1), matrix, paint.Color, @params);
+				AddVertex(new Vector2(x0, y1), new Vector2(g.U0, g.V1), matrix, paint.Color, @params);
 				AddQuadIndices(first);
 			}
 		}

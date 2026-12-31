@@ -51,4 +51,7 @@ public abstract class VisualContent
 		slot = value;
 		Version++;
 	}
+
+	/// <summary>Advance <see cref="Version"/>, for a change to something other than one slot.</summary>
+	private protected void Advance() => Version++;
 }

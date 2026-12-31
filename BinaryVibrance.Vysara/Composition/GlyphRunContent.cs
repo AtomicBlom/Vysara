@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace BinaryVibrance.Vysara.Composition;
@@ -10,8 +11,8 @@ namespace BinaryVibrance.Vysara.Composition;
 /// <see cref="UIPrimKind.Glyph"/> commands: the font and features the element measured the run with, so it draws in the
 /// space layout gave it. <see cref="FontSize"/> is in the visual's own units, as an element's layout is (DIPs); the
 /// transforms above it, the root's DIP→pixel scale included, take it to the surface. <see cref="Brush"/> colours the
-/// glyphs, a gradient measured over <see cref="Size"/>. The text breaks into lines at its line breaks, each placed across
-/// <see cref="Size"/>'s width by <see cref="TextAlignment"/>.
+/// glyphs, a gradient measured over <see cref="Size"/>, but for those that <see cref="Highlights"/> give a paint of their own.
+/// The text breaks into lines at its line breaks, each placed across <see cref="Size"/>'s width by <see cref="TextAlignment"/>.
 /// <para>
 /// A run can carry two effects drawn from the atlas's true-distance channel, both sized in EM so they scale with the
 /// text: an outline (<see cref="OutlineThickness"/>, <see cref="OutlineBrush"/>), the glyphs grown by the thickness, and a
@@ -115,6 +116,51 @@ public sealed class GlyphRunContent(string text, float fontSize, CompositionBrus
 		Features = features;
 	}
 
+	private readonly List<GlyphHighlight> _highlights = [];
+
+	/// <summary>The parts of <see cref="Text"/> painted by a brush of their own instead of <see cref="Brush"/>, in order and
+	/// apart. They colour the glyphs alone: an outline and a shadow are the run's.</summary>
+	public IReadOnlyList<GlyphHighlight> Highlights => _highlights;
+
+	/// <summary>Set <see cref="Highlights"/>, advancing <see cref="VisualContent.Version"/> only if something differs. They
+	/// are copied, into storage that is kept. The run stays shaped as it was.</summary>
+	/// <exception cref="ArgumentException">One is empty or before the start of the text, or they are not in order and
+	/// apart.</exception>
+	public void UpdateHighlights(ReadOnlySpan<GlyphHighlight> highlights)
+	{
+		var end = 0;
+		foreach (var highlight in highlights)
+		{
+			if (highlight.Start < end || highlight.End <= highlight.Start)
+				throw new ArgumentException($"Highlights are in order and apart, and none is empty: {highlight.Start} to {highlight.End} comes after {end}.", nameof(highlights));
+			end = highlight.End;
+		}
+		if (highlights.SequenceEqual(CollectionsMarshal.AsSpan(_highlights)))
+			return;
+		_highlights.Clear();
+		_highlights.AddRange(highlights);
+		Advance();
+	}
+
+	/// <summary>What paints the character at <paramref name="index"/>, and the characters round it that it goes on for: a
+	/// highlight, or <see cref="Brush"/> between two of them.</summary>
+	internal GlyphHighlight PaintAt(int index)
+	{
+		// The first highlight that ends after it, found by halving
+		int low = 0, high = _highlights.Count;
+		while (low < high)
+		{
+			var mid = (low + high) / 2;
+			if (_highlights[mid].End <= index)
+				low = mid + 1;
+			else
+				high = mid;
+		}
+		if (low < _highlights.Count && _highlights[low].Start <= index)
+			return _highlights[low];
+		return new GlyphHighlight(low > 0 ? _highlights[low - 1].End : 0, low < _highlights.Count ? _highlights[low].Start : int.MaxValue, Brush);
+	}
+
 	/// <summary>
 	/// This run shaped, cached on the content: a recomposite of an unchanged run reads the glyphs it shaped before, so a
 	/// surface recompositing every frame (an animation beside the text, a colour animation on it) never re-shapes. Each call
@@ -150,6 +196,11 @@ public sealed class GlyphRunContent(string text, float fontSize, CompositionBrus
 		{
 			sb.Append(" brush=");
 			b.Describe(sb);
+		}
+		foreach (var highlight in _highlights)
+		{
+			sb.Append(CultureInfo.InvariantCulture, $" highlight={highlight.Start}..{highlight.End}");
+			highlight.Brush?.Describe(sb);
 		}
 		if (OutlineBrush is { } outline && OutlineThickness > 0f)
 		{
