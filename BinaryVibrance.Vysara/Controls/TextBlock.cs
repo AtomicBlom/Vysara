@@ -229,16 +229,24 @@ public sealed class TextBlock : FrameworkElement
 		return new Rect(line.PenStart(TextAlignment.ToComposition(), LayoutRect.Width, FontSize) + left, l * lineHeight, right - left, lineHeight);
 
 		// Where the pen is before a character of the line. Kerning moves a glyph against the one before it, which only the
-		// glyph tells; one with none of its own (a space, the second letter of a ligature) lies past the width of what is
-		// before it.
+		// glyph tells. A character with no glyph of its own (a space, the second letter of a ligature, a joiner) lies past the
+		// width of what is before it, or at the next glyph where that is kerned back over it.
 		float PenAt(int at, ReadOnlySpan<char> characters)
 		{
 			if (at == 0)
 				return 0f;
-			for (var i = line.FirstGlyph; at < line.Length && i < line.FirstGlyph + line.GlyphCount; i++)
-				if (shaped.Glyphs[i].Cluster == line.Start + at)
-					return shaped.Glyphs[i].PenXEm * FontSize;
-			return font.Shaper.Measure(characters[..at], font, features) * FontSize;
+			var next = float.PositiveInfinity;
+			for (var i = line.FirstGlyph; at < line.Length && i < line.FirstGlyph + line.OwnGlyphCount; i++)
+			{
+				var glyph = shaped.Glyphs[i];
+				if (glyph.Cluster < line.Start + at)
+					continue;
+				next = glyph.PenXEm;
+				if (glyph.Cluster == line.Start + at)
+					return next * FontSize;
+				break;
+			}
+			return MathF.Min(font.Shaper.Measure(characters[..at], font, features), next) * FontSize;
 		}
 	}
 

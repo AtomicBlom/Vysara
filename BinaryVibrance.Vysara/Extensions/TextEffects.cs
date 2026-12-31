@@ -100,7 +100,8 @@ public sealed class TextEffects : DependencyObject
 	/// <para>
 	/// The index after the last character gives the end of the text, with no width, and so does a character that an ellipsis
 	/// stands for, the end of what its line keeps. Either half of a surrogate pair gives the rect of the whole character. The text
-	/// is wrapped to the width it was last measured at, and aligned across the width it was last arranged at.
+	/// is wrapped to the width it was last measured at, and aligned across the width it was last arranged at. It is taken to run
+	/// from left to right, as Vysara lays text out.
 	/// </para>
 	/// </summary>
 	/// <exception cref="ArgumentOutOfRangeException"><paramref name="index"/> is negative, or past the end of the text.</exception>

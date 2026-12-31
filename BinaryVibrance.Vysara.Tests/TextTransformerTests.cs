@@ -509,26 +509,30 @@ public sealed class TextTransformerTests
 		}
 	}
 
-	// Draws an A and the V after it closer together, as a shaper that kerns does: by what the first of them advances.
+	// Draws an A and the V after it closer together, as a shaper that kerns does: by what the first of them advances. A
+	// joiner takes no room, has no glyph, and is kerned across.
 	private sealed class KerningShaper : ITextShaper
 	{
 		public const float Kerning = 0.2f;
-
-		private readonly SimpleTextShaper _inner = new();
+		public const char Joiner = '\u200D';
 
 		public float Shape(ReadOnlySpan<char> text, IGlyphSource source, FontFeatureSet features, List<ShapedGlyph> output)
 		{
-			var first = output.Count;
-			var advance = _inner.Shape(text, source, features, output);
-			for (var i = first; i < output.Count; i++)
-				output[i] = output[i] with { PenXEm = output[i].PenXEm - Kerning * Pairs(text[..(output[i].Cluster + 1)]) };
-			return advance - Kerning * Pairs(text);
+			var pen = 0f;
+			for (var i = 0; i < text.Length; i++)
+			{
+				if (text[i] == Joiner)
+					continue;
+				if (source.TryGetGlyph(text[i], out var glyph) && glyph.HasGeometry)
+					output.Add(new ShapedGlyph(glyph, pen, 0f, 0f, i));
+				pen += source.Advance(text[i]);
+				if (text[i] == 'A' && text[(i + 1)..].TrimStart(Joiner).StartsWith("V"))
+					pen -= Kerning;
+			}
+			return pen;
 		}
 
-		public float Measure(ReadOnlySpan<char> text, IGlyphSource source, FontFeatureSet features) =>
-			_inner.Measure(text, source, features) - Kerning * Pairs(text);
-
-		private static int Pairs(ReadOnlySpan<char> text) => text.Count("AV");
+		public float Measure(ReadOnlySpan<char> text, IGlyphSource source, FontFeatureSet features) => Shape(text, source, features, []);
 	}
 
 	[Test]
@@ -548,6 +552,39 @@ public sealed class TextTransformerTests
 			rect.X.ShouldBe(starts[i], 1e-3f, $"character {i}");
 			rect.Right.ShouldBe(starts[Math.Min(i + 1, starts.Length - 1)], 1e-3f, $"character {i}");
 		}
+	}
+
+	[Test]
+	public void A_character_with_no_glyph_that_is_kerned_across_lies_between_the_two()
+	{
+		var root = Root(Text($"A{KerningShaper.Joiner}V"));
+		root.Font = ShapedRunCacheTests.StandaloneAtlas(new KerningShaper());
+		Draw(root);
+		var text = (TextBlock)root.Content!;
+
+		var kerned = (root.Font.Advance('A') - KerningShaper.Kerning) * FontSize;
+		TextEffects.GetCharacterRect(text, 0).Width.ShouldBe(kerned, 1e-3f);
+		var between = TextEffects.GetCharacterRect(text, 1);
+		(between.X, between.Width).ShouldBe((TextEffects.GetCharacterRect(text, 2).X, 0f));
+		between.X.ShouldBe(kerned, 1e-3f);
+	}
+
+	/// <summary>The ellipsis's glyph goes with the last character kept, but isn't where that character lies.</summary>
+	[Test]
+	public void The_last_character_kept_has_its_own_rect_though_only_the_ellipsis_has_a_glyph()
+	{
+		var font = FontAtlas.Default;
+		font.TryGetGlyph('本', out _).ShouldBeFalse();
+		var text = Text("ab日本語日本語");
+		(text.TextTrimming, text.Width) = (TextTrimming.CharacterEllipsis, font.MeasureWidth("ab日本…") * FontSize + 1f);
+		Draw(text);
+
+		var (before, last) = (TextEffects.GetCharacterRect(text, 2), TextEffects.GetCharacterRect(text, 3));
+		before.X.ShouldBe(font.MeasureWidth("ab") * FontSize, 1e-3f);
+		before.Right.ShouldBe(last.X, 1e-3f);
+		last.X.ShouldBe(font.MeasureWidth("ab日") * FontSize, 1e-3f);
+		last.Right.ShouldBe(font.MeasureWidth("ab日本") * FontSize, 1e-3f);
+		TextEffects.GetCharacterRect(text, 4).ShouldBe(new Rect(last.Right, 0f, 0f, last.Height));
 	}
 
 	[Test]
