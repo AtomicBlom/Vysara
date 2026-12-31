@@ -191,8 +191,7 @@ partial class XamlSourceGenerator
 					break;
 			}
 		}
-		var valueEl = SetterValueElement(gen, setterEl);
-		if (reported)
+		if (!TrySetterValueElement(gen, setterEl, out var valueEl) || reported)
 			return (null, null);
 		if (targetAttr is null || (valueAttr is null) == (valueEl is null))
 		{

@@ -757,9 +757,8 @@ partial class XamlSourceGenerator
 	{
 		if (AttachesTo(setter, target))
 			return true;
-		if (SymbolEqualityComparer.Default.Equals(target, gen.PageType))
-			return gen.RootType is { IsSealed: false } root && AttachesTo(setter, root);
-		return BaseIsUnseen(gen, target);
+		return WithUnseenBase(gen, target) is { } view && (!SymbolEqualityComparer.Default.Equals(view, gen.PageType)
+			|| gen.RootType is { IsSealed: false } root && AttachesTo(setter, root));
 	}
 
 	// Whether the elements a style for `target` styles may have an ordinary property `declaring` declares, with a view's base
@@ -770,15 +769,19 @@ partial class XamlSourceGenerator
 			return true;
 		if (declaring.IsSealed)
 			return false;
-		return SymbolEqualityComparer.Default.Equals(target, gen.PageType)
-			? gen.RootType is { IsSealed: false } root && InheritsFrom(root, declaring)
-			: BaseIsUnseen(gen, target);
+		return WithUnseenBase(gen, target) is { } view && (!SymbolEqualityComparer.Default.Equals(view, gen.PageType)
+			|| gen.RootType is { IsSealed: false } root && InheritsFrom(root, declaring));
 	}
 
-	// Whether `type` may derive from something the generator can't see: a class of the view's own assembly that names no base,
-	// as a view's code-behind may leave to its markup.
-	private static bool BaseIsUnseen(Gen gen, INamedTypeSymbol type) =>
-		type.BaseType is { SpecialType: SpecialType.System_Object } && SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, gen.Compilation.Assembly);
+	// The class that `type` is, or derives from, which may have a base the generator can't see: one of the view's own assembly
+	// that names no base, as a view's code-behind may leave to its markup. Null where every base of `type` is seen.
+	private static INamedTypeSymbol? WithUnseenBase(Gen gen, INamedTypeSymbol type)
+	{
+		var last = type;
+		while (last.BaseType is { SpecialType: not SpecialType.System_Object } named)
+			last = named;
+		return last.BaseType is not null && SymbolEqualityComparer.Default.Equals(last.ContainingAssembly, gen.Compilation.Assembly) ? last : null;
+	}
 
 	// The static Set<Prop>(target, value) an attached property `Owner.Prop` is set through, with the owner resolved in XML
 	// namespace `ns`; null when either does not resolve, with `owner` null when the type itself is unknown.

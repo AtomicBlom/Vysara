@@ -233,7 +233,8 @@ public sealed class XamlMarkupGeneratorTests
 	}
 
 	/// <summary>A view needn't name its base in its code-behind, the only half of it the generator sees. This view's is its
-	/// root's type; another view's can't be told, so what a style for it sets is let through.</summary>
+	/// root's type; another view's can't be told, so what a style for it sets is let through. A class that derives from a view
+	/// has what the view has.</summary>
 	[Test]
 	[Arguments("local:V", "Canvas.Left", null)]
 	[Arguments("local:Card", "Canvas.Left", null)]
@@ -246,9 +247,14 @@ public sealed class XamlMarkupGeneratorTests
 	[Arguments("local:Card", "TextBlock.FontSize", "VYSARA018")] // sealed, so no view is one
 	[Arguments("local:V", "Width", null)]
 	[Arguments("local:V", "RadiusX", "VYSARA018")]
+	[Arguments("local:BigCard", "Canvas.Left", null)]
+	[Arguments("local:BigCard", "FrameworkElement.Width", null)]
+	[Arguments("local:BigCard", "TextBlock.FontSize", "VYSARA018")]
+	[Arguments("local:BigV", "Control.Padding", null)]
+	[Arguments("local:BigV", "vysara:TextEffects.OutlineThickness", "VYSARA004")]
 	public void A_style_for_a_view_whose_code_behind_names_no_base_sets_what_the_view_may_take(string type, string property, string? id)
 	{
-		const string codeBehind = "namespace Demo { public partial class V { } public partial class Card { } }";
+		const string codeBehind = "namespace Demo { public partial class V { } public partial class Card { } public class BigV : V { } public class BigCard : Card { } }";
 		var xaml = $"""
 			<ContentControl xmlns="https://github.com/AtomicBlom/Vysara/ui"
 			                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -288,6 +294,21 @@ public sealed class XamlMarkupGeneratorTests
 		const string codeBehind = "namespace Demo { public partial class V { } public partial class Card { } }";
 		var xaml = View(string.Format(InDataTemplate, $"<local:Card>{propertyElement}</local:Card>"));
 		XamlGeneratorHarness.Run(xaml, codeBehind).DiagnosticIds().ShouldBe(id is null ? [] : [id]);
+		XamlGeneratorHarness.CompileErrors(xaml, codeBehind, unseen: "namespace Demo { partial class Card : BinaryVibrance.Vysara.Controls.ContentControl { } }")
+			.ShouldBeEmpty();
+	}
+
+	/// <summary>A class that derives from such a view has its resources too, named through itself, the view, or a base the view
+	/// may have.</summary>
+	[Test]
+	[Arguments("local:BigCard")]
+	[Arguments("local:Card")]
+	[Arguments("FrameworkElement")]
+	public void The_resources_of_a_class_that_derives_from_a_view_whose_code_behind_names_no_base(string owner)
+	{
+		var xaml = View(string.Format(InDataTemplate, $"<local:BigCard><{owner}.Resources><Style TargetType=\"Border\" /></{owner}.Resources></local:BigCard>"));
+		const string codeBehind = "namespace Demo { public partial class V { } public partial class Card { } public class BigCard : Card { } }";
+		XamlGeneratorHarness.Run(xaml, codeBehind).Diagnostics.ShouldBeEmpty();
 		XamlGeneratorHarness.CompileErrors(xaml, codeBehind, unseen: "namespace Demo { partial class Card : BinaryVibrance.Vysara.Controls.ContentControl { } }")
 			.ShouldBeEmpty();
 	}
@@ -885,6 +906,7 @@ public sealed class XamlMarkupGeneratorTests
 	[Test]
 	[Arguments("<Setter Property=\"Opacity\"><Setter.Value>1</Setter.Value>\n<Setter.Value>0</Setter.Value></Setter>", "Setter holding a Setter.Value")]
 	[Arguments("<Setter Property=\"Opacity\" Value=\"1\">\n<Border /></Setter>", "Setter holding a Border")]
+	[Arguments("<Setter Property=\"Background\">\n<SolidColorBrush Color=\"Red\" /></Setter>", "Setter holding a SolidColorBrush (it takes one Setter.Value)")]
 	public void What_a_styles_setter_holds_beside_its_value_is_VYSARA020_at_its_line(string setter, string message)
 	{
 		var diagnostic = Fails($"<StackPanel.Resources><Style TargetType=\"Border\">{setter}</Style></StackPanel.Resources>");
@@ -971,15 +993,18 @@ public sealed class XamlMarkupGeneratorTests
 	public void A_BasedOn_that_may_name_a_style_for_the_type_or_a_base_of_it_is_let_through(string where, string resource) =>
 		Generates(string.Format(where, resource, BasedOnT));
 
-	/// <summary>A view needn't name its base in its code-behind, so a style for one may be based on a style for a base it
-	/// can't be seen to have.</summary>
+	/// <summary>A view needn't name its base in its code-behind, so a style for one, or for a class that derives from one, may
+	/// be based on a style for a base it can't be seen to have. This view has a sealed root, so it derives from nothing.</summary>
 	[Test]
-	[Arguments("ContentControl", null)]
-	[Arguments("TextBlock", "VYSARA012")] // sealed, so no view is one
-	public void A_style_for_a_view_whose_code_behind_names_no_base_may_be_based_on_one_for_its_base(string type, string? id)
+	[Arguments("local:Card", "ContentControl", null)]
+	[Arguments("local:Card", "TextBlock", "VYSARA012")] // sealed, so no view is one
+	[Arguments("local:BigCard", "ContentControl", null)]
+	[Arguments("local:BigCard", "TextBlock", "VYSARA012")]
+	[Arguments("local:BigV", "ContentControl", "VYSARA012")]
+	public void A_style_for_a_view_whose_code_behind_names_no_base_may_be_based_on_one_for_its_base(string type, string baseType, string? id)
 	{
-		var xaml = View($$"""<StackPanel.Resources><Style x:Key="T" TargetType="{{type}}" /><Style TargetType="local:Card" BasedOn="{StaticResource T}" /></StackPanel.Resources>""");
-		XamlGeneratorHarness.Run(xaml, "namespace Demo { public partial class V { } public partial class Card { } }").DiagnosticIds()
+		var xaml = View($$"""<StackPanel.Resources><Style x:Key="T" TargetType="{{baseType}}" /><Style TargetType="{{type}}" BasedOn="{StaticResource T}" /></StackPanel.Resources>""");
+		XamlGeneratorHarness.Run(xaml, "namespace Demo { public partial class V { } public partial class Card { } public class BigCard : Card { } public class BigV : V { } }").DiagnosticIds()
 			.ShouldBe(id is null ? [] : [id]);
 	}
 }

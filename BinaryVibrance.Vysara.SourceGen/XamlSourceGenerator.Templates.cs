@@ -18,7 +18,7 @@ partial class XamlSourceGenerator
 		var owner = localName.Substring(0, dot);
 		var prop = localName.Substring(dot + 1);
 		// A view whose base the generator can't see is taken for the element that it most likely is.
-		var unseen = BaseIsUnseen(gen, ownerType);
+		var unseen = WithUnseenBase(gen, ownerType) is not null;
 		var isElement = unseen || gen.FrameworkElementType is { } frameworkElement && IsAssignableTo(ownerType, frameworkElement);
 
 		// A property of this element, where Owner (in the property element's XML namespace) is its type, or a base, that has
@@ -648,7 +648,8 @@ partial class XamlSourceGenerator
 
 			// The merged list is rebuilt on every InitializeComponent, so a hot-reload rebuild does not merge twice. Each
 			// dictionary joins the list before it is filled, so a style can be BasedOn one declared earlier in it.
-			scope.Emit($"{ownerVar}.Resources.MergedDictionaries.Clear();");
+			if (scope.MergedOwners.Add(ownerVar))
+				scope.Emit($"{ownerVar}.Resources.MergedDictionaries.Clear();");
 			foreach (var mergedEl in ObjectChildren(resEl))
 			{
 				if (mergedEl.Name.LocalName != "ResourceDictionary")
@@ -737,7 +738,8 @@ partial class XamlSourceGenerator
 			ReportOtherAttributes(gen, setterEl, " (a style's Setter takes a Property and a Value)", "Property", "Value");
 			var propName = setterEl.Attribute("Property")?.Value;
 			var valueAttr = setterEl.Attribute("Value");
-			var valueEl = SetterValueElement(gen, setterEl);
+			if (!TrySetterValueElement(gen, setterEl, out var valueEl))
+				continue;
 			if (propName is null || (valueAttr is null) == (valueEl is null))
 			{
 				gen.Report(BadPropertyElement, setterEl, "Setter (needs Property, and Value as an attribute or a <Setter.Value>)");
@@ -831,18 +833,23 @@ partial class XamlSourceGenerator
 	}
 
 	// The <Setter.Value> a Setter holds, a style's or a visual state's, or null where it has none. Anything else in it, a
-	// second one included, is reported.
-	private static XElement? SetterValueElement(Gen gen, XElement setterEl)
+	// second one included, is reported, and the result is then false: the setter is left at that, since a value it lacks is
+	// most likely what was written there without a <Setter.Value>.
+	private static bool TrySetterValueElement(Gen gen, XElement setterEl, out XElement? valueEl)
 	{
-		XElement? valueEl = null;
+		valueEl = null;
+		var ok = true;
 		foreach (var child in ObjectChildren(setterEl))
 		{
 			if (child.Name.LocalName == "Setter.Value" && valueEl is null)
+			{
 				valueEl = child;
-			else
-				gen.Report(BadPropertyElement, child, $"Setter holding a {child.Name.LocalName} (it takes one Setter.Value)");
+				continue;
+			}
+			gen.Report(BadPropertyElement, child, $"Setter holding a {child.Name.LocalName} (it takes one Setter.Value)");
+			ok = false;
 		}
-		return valueEl;
+		return ok;
 	}
 
 	// <Setter.Value>: text converted for the property, or one object, made once and shared by every element the style

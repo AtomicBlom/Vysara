@@ -370,6 +370,9 @@ public sealed partial class XamlSourceGenerator : IIncrementalGenerator
 		public List<string> ResourceOwners { get; init; } = [];
 		// The keyed resources written so far in this scope, which a style's BasedOn is checked against (UnfitBase).
 		public List<KeyedResource> KeyedResources { get; } = [];
+		// The elements whose merged dictionaries have been cleared to be built afresh, so a second place that adds some keeps
+		// the first's.
+		public HashSet<string> MergedOwners { get; } = [];
 		// In a DataTemplate or an ItemsPanelTemplate, the delegate its factory is given to find the resources of the elements
 		// the template is written inside (EmitOuterResources); null where none of them has any, and in the other scopes.
 		public string? OuterResources { get; init; }
