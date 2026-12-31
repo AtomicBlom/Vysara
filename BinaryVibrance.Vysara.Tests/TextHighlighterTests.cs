@@ -1,4 +1,5 @@
 using System.Numerics;
+using BinaryVibrance.Vysara.Animation;
 using BinaryVibrance.Vysara.Composition;
 using BinaryVibrance.Vysara.Controls;
 using BinaryVibrance.Vysara.Documents;
@@ -370,6 +371,98 @@ public sealed class TextHighlighterTests
 		var cold = view.Root.Resources!["Cold"].ShouldBeOfType<SolidColorBrush>();
 		view.Line.TextHighlighters[1].Foreground.ShouldBeSameAs(cold);
 		view.Root.Resources["ColdMark"].ShouldBeOfType<TextHighlighter>().Foreground.ShouldBeSameAs(cold);
+	}
+
+	/// <summary>The clock alone moves here, so nothing but the animation can have painted.</summary>
+	[Test]
+	public void A_storyboard_on_a_named_one_repaints_with_no_layout_or_allocation()
+	{
+		var view = new TextHighlighterView();
+		view.InitializeComponent();
+		var host = new UIHost();
+		host.CreateRoot(UILayer.Default).Root.Content = view.Root;
+		host.Tick(0, 0f, new Vector2(Width, Height));
+		host.Render();
+		VisualStateManager.GoToState(view.Host, "Cooled", useTransitions: true).ShouldBeTrue();
+
+		for (var i = 0; i < 4; i++)
+		{
+			var before = host.DrawLists[0].Data.Vertices.ToArray();
+			Frame();
+			view.Line.MeasureDirty.ShouldBeFalse();
+			view.Line.ArrangeDirty.ShouldBeFalse();
+			host.DrawLists[0].Data.Vertices.ToArray().ShouldNotBe(before);
+		}
+		Allocations.ShouldAllocateNothing(Frame);
+
+		void Frame()
+		{
+			host.Clock.Advance(0.05);
+			host.Render();
+		}
+	}
+
+	/// <summary>A whole faded once: the letters of a range no more or less than the rest, over an outline or not.</summary>
+	[Test]
+	[Arguments(false, false)]
+	[Arguments(true, false)]
+	[Arguments(false, true)]
+	[Arguments(true, true)]
+	public void Faded_text_is_the_picture_of_the_whole_text_faded(bool isGradient, bool isOutlined)
+	{
+		var (whole, faded) = (Rasterize(1f), Rasterize(0.5f));
+		var isInked = false;
+		for (var y = 0; y < Height; y++)
+		{
+			for (var x = 0; x < Width; x++)
+			{
+				Vector4.Distance(whole.ReadLinear(x, y) * 0.5f, faded.ReadLinear(x, y)).ShouldBeLessThan(1e-3f);
+				isInked |= whole.ReadLinear(x, y).W > 0.9f;
+			}
+		}
+		isInked.ShouldBeTrue();
+
+		SoftwareRasterizer Rasterize(float opacity)
+		{
+			var text = Text("warmth", new TextHighlighter { Foreground = isGradient ? Gradient() : new SolidColorBrush(Orange), Ranges = { new TextRange(1, 3) } });
+			text.Opacity = opacity;
+			if (isOutlined)
+			{
+				TextEffects.SetOutlineThickness(text, 0.08f);
+				TextEffects.SetOutlineBrush(text, new SolidColorBrush(Blue));
+			}
+			var root = Root(text);
+			root.LayoutPass(new Size(Width, Height));
+			var rasterizer = new SoftwareRasterizer(Width, Height);
+			rasterizer.Render(root.Render());
+			return rasterizer;
+		}
+	}
+
+	[Test]
+	public void Typing_a_line_out_while_its_ranges_and_brushes_change_allocates_nothing()
+	{
+		var typed = Enumerable.Range(0, Line.Length + 1).Select(static length => Line[..length]).ToArray();
+		var solid = new SolidColorBrush(Orange);
+		var (gradient, moving) = (new TextHighlighter { Foreground = Gradient(), Ranges = { Warmth } }, new TextHighlighter { Foreground = solid, Ranges = { new TextRange(0, 3) } });
+		var text = Text("", gradient, moving);
+		var host = new UIHost();
+		host.CreateRoot(UILayer.Default).Root.Content = text;
+		TypeOut();
+		Allocations.ShouldAllocateNothing(TypeOut);
+
+		void TypeOut()
+		{
+			for (var i = 0; i < typed.Length; i++)
+			{
+				text.Text = typed[i];
+				moving.Ranges[0] = new TextRange(i % 7, 3);
+				solid.Color = i % 2 == 0 ? Orange : Blue;
+				gradient.Foreground!.Opacity = i % 2 == 0 ? 1f : 0.5f;
+				host.Tick(1.0 / 60.0, 0f, new Vector2(Width, Height));
+				host.Render();
+			}
+		}
 	}
 
 	[Test]
