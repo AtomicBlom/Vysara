@@ -5,9 +5,10 @@ namespace BinaryVibrance.Vysara.Tests;
 /// <summary>
 /// The published XAML subset, the contract in Planning.md, as a test. Every form it lists as <b>In</b> appears here as
 /// markup that must generate with no diagnostic at all and compile. Every form it lists as <b>planned</b>, and every WinUI
-/// form it lists as <b>Out</b>, must be reported as an error, so no form can pass by being silently dropped. A WinUI form
-/// that is ignored because ignoring it changes nothing the view shows (<c>x:Uid</c>, and an <c>x:Name</c> or <c>x:Key</c>
-/// that names nothing) builds with exactly one warning. A form added to the contract belongs in one of the four tables.
+/// form it lists as <b>Out</b>, must be reported as an error, so no form can pass by being silently dropped. A form that
+/// builds with exactly one warning is one that is ignored because ignoring it changes nothing the view shows (<c>x:Uid</c>, and an
+/// <c>x:Name</c> or <c>x:Key</c> that names nothing), or one that is a mistake unless the application's C# makes it right. A
+/// form added to the contract belongs in one of the four tables.
 /// </summary>
 public sealed class XamlSubsetContractTests
 {
@@ -172,6 +173,7 @@ public sealed class XamlSubsetContractTests
 		("TextBlock.TextHighlighters", """<TextBlock Text="your own warmth"><TextBlock.TextHighlighters><TextHighlighter Foreground="Orange"><TextHighlighter.Ranges><TextRange StartIndex="9" Length="6" /></TextHighlighter.Ranges></TextHighlighter></TextBlock.TextHighlighters></TextBlock>"""),
 		("{StaticResource} on an object that is no element: from the markup above it, from the dictionary it is in, in a template", """<StackPanel.Resources><SolidColorBrush x:Key="Warm" Color="Orange" /><TextHighlighter x:Key="Mark" Foreground="{StaticResource Warm}" /></StackPanel.Resources>""" + Highlighted("""<TextRange Length="1" />""", "{StaticResource Warm}") + """<ContentControl><ContentControl.Template><ControlTemplate TargetType="ContentControl">""" + Highlighted("""<TextRange Length="1" />""", "{StaticResource Warm}") + """</ControlTemplate></ContentControl.Template></ContentControl>"""),
 		("{StaticResource} on an object that is no element, with no resources above it", Highlighted("""<TextRange Length="1" />""", "{StaticResource Warm}")),
+		("{StaticResource} with its key above it and a nearer one written after it, a style BasedOn one above it with its own key, and a ControlTemplate with its key written after it on its control", """<StackPanel.Resources><SolidColorBrush x:Key="Warm" Color="Orange" /><Style x:Key="Plain" TargetType="Border" /></StackPanel.Resources><Grid><Border Background="{StaticResource Warm}" /><Grid.Resources><SolidColorBrush x:Key="Warm" Color="Red" /><Style x:Key="Plain" TargetType="Border" BasedOn="{StaticResource Plain}" /></Grid.Resources></Grid><ContentControl><ContentControl.Template><ControlTemplate TargetType="ContentControl"><Border Background="{StaticResource Late}" /></ControlTemplate></ContentControl.Template><ContentControl.Resources><SolidColorBrush x:Key="Late" Color="Red" /></ContentControl.Resources></ContentControl>"""),
 		("{StaticResource} in a DataTemplate and an ItemsPanelTemplate from the markup above them, in a template nested in another, and in one in a ControlTemplate", """<StackPanel.Resources><SolidColorBrush x:Key="Warm" Color="Orange" /></StackPanel.Resources><ItemsControl ItemsSource="{x:Bind Rows}"><ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Background="{StaticResource Warm}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate x:DataType="local:Row"><StackPanel Background="{StaticResource Warm}"><StackPanel.Resources><SolidColorBrush x:Key="Cool" Color="Blue" /><Style x:Key="Tinted" TargetType="Border"><Setter Property="BorderBrush" Value="{StaticResource Warm}" /></Style></StackPanel.Resources><ItemsControl ItemsSource="{x:Bind Children, Mode=OneWay}"><ItemsControl.ItemTemplate><DataTemplate><Border Background="{StaticResource Cool}" Style="{StaticResource Tinted}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl><ContentControl><ContentControl.Template><ControlTemplate TargetType="ContentControl"><ItemsControl><ItemsControl.ItemTemplate><DataTemplate><Border Background="{StaticResource Warm}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></ControlTemplate></ContentControl.Template></ContentControl>"""),
 		("property element: a collection that adds more than one type", """<local:Shelf><local:Shelf.Goods><SolidColorBrush Color="Red" /><TextBlock /><Border /></local:Shelf.Goods></local:Shelf>"""),
 		("property element: a collection that is an interface extending two", """<local:Shelf><local:Shelf.Mixed><SolidColorBrush Color="Red" /><TextBlock /></local:Shelf.Mixed></local:Shelf>"""),
@@ -308,9 +310,15 @@ public sealed class XamlSubsetContractTests
 		("two styles for one type with no x:Key in one dictionary", """<StackPanel.Resources><Style TargetType="Border" /><Style TargetType="Border" /></StackPanel.Resources>""", "VYSARA025"),
 		("two Setters for one property in a style, which WinUI takes the later of", """<StackPanel.Resources><Style TargetType="Border"><Setter Property="Opacity" Value="1" /><Setter Property="Opacity" Value="0" /></Style></StackPanel.Resources>""", "VYSARA025"),
 		("two visual states with one name on one element", """<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A" /><VisualState x:Name="A" /></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>""", "VYSARA025"),
+		("a {StaticResource} whose key is written only after the element that names it", """<Border Background="{StaticResource Late}" /><StackPanel.Resources><SolidColorBrush x:Key="Late" Color="Red" /></StackPanel.Resources>""", "VYSARA033"),
+		("a {StaticResource} whose key is written only after the DataTemplate that names it", """<ItemsControl><ItemsControl.ItemTemplate><DataTemplate><Border Background="{StaticResource Late}" /></DataTemplate></ItemsControl.ItemTemplate><ItemsControl.Resources><SolidColorBrush x:Key="Late" Color="Red" /></ItemsControl.Resources></ItemsControl>""", "VYSARA033"),
+		("a {StaticResource} whose key is written only after the ItemsPanelTemplate that names it", """<ItemsControl><ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Background="{StaticResource Late}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel></ItemsControl><StackPanel.Resources><SolidColorBrush x:Key="Late" Color="Red" /></StackPanel.Resources>""", "VYSARA033"),
+		("a style BasedOn one written after it in the same dictionary, which WinUI finds", """<Grid><Grid.Resources><Style x:Key="B" TargetType="TextBlock" BasedOn="{StaticResource A}" /><Style x:Key="A" TargetType="TextBlock" /></Grid.Resources></Grid>""", "VYSARA033"),
+		("a style BasedOn its own key, with none above it", """<Grid><Grid.Resources><Style x:Key="A" TargetType="TextBlock" BasedOn="{StaticResource A}" /></Grid.Resources></Grid>""", "VYSARA033"),
 	];
 
-	// WinUI forms that build with one warning, since ignoring them changes nothing the view shows.
+	// Forms that build with one warning: WinUI's that change nothing the view shows by being ignored, and mistakes that the
+	// application's C# may make right.
 	private static readonly (string Form, string Body, string Id)[] WarnedForms =
 	[
 		("x:Uid, whose text shows as the markup writes it", """<TextBlock x:Uid="Greeting" Text="hi" />""", "VYSARA013"),
@@ -322,6 +330,9 @@ public sealed class XamlSubsetContractTests
 		("x:Name on a style's Setter", """<StackPanel.Resources><Style TargetType="Border"><Setter x:Name="Faint" Property="Opacity" Value="0.5" /></Style></StackPanel.Resources>""", "VYSARA013"),
 		("x:Key on an element in a panel, which WinUI does nothing with", """<Border x:Key="Keyed" />""", "VYSARA013"),
 		("x:Key on a Storyboard", """<ContentControl><VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="G"><VisualState x:Name="A"><Storyboard x:Key="Fade" /></VisualState></VisualStateGroup></VisualStateManager.VisualStateGroups></ContentControl>""", "VYSARA013"),
+		("a {StaticResource} whose key is written only after it, on an application's own control, which may have one of its own", """<local:Plate Background="{StaticResource Late}" /><StackPanel.Resources><SolidColorBrush x:Key="Late" Color="Red" /></StackPanel.Resources>""", "VYSARA034"),
+		("a {StaticResource} whose key is written only after it, on an element that an application's attached property is set on, whose setter may give it one", """<Grid vysara:Glow.Radius="1" Background="{StaticResource Late}"><Grid.Resources><SolidColorBrush x:Key="Late" Color="Red" /></Grid.Resources></Grid>""", "VYSARA034"),
+		("a style BasedOn one written after it in the dictionary of an application's own control", """<local:Plate><local:Plate.Resources><Style x:Key="B" TargetType="TextBlock" BasedOn="{StaticResource A}" /><Style x:Key="A" TargetType="TextBlock" /></local:Plate.Resources></local:Plate>""", "VYSARA034"),
 	];
 
 	[Test]
