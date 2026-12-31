@@ -441,8 +441,8 @@ partial class XamlSourceGenerator
 		var castLocal = dataType is null ? null : $"var __data = ({Fq(dataType)})__item!;";
 		// A template built on the page, or inside a template built there, takes the page as well as the item, so a
 		// {vysara:RootBind} in it starts at the view's root; it always does, so one added later under hot reload changes
-		// no factory's signature. One inside a ControlTemplate has no page to take. One written below any resources takes the
-		// way to them too, whether or not it names one, for the same reason.
+		// no factory's signature. One inside a ControlTemplate has no page to take. One written below anything that may have
+		// resources takes the way to them too, whether or not it names one, for the same reason.
 		var page = scope.PageExpr;
 		var resources = EmitOuterResources(gen, scope);
 		List<string> parameters = [], arguments = [];
@@ -517,14 +517,15 @@ partial class XamlSourceGenerator
 		var scope = new Scope
 		{
 			Body = body,
-			Names = [],
+			// What the factory takes, and the item it casts, have names of their own.
+			Names = ["__tc", "__page", "__resources", "__item", "__data"],
 			IsTemplate = true,
 			IsControlTemplate = isControlTemplate,
 			DataRootExpr = dataRootExpr,
 			DataRootType = dataRootType,
 			PageExpr = pageExpr,
 			// The templated control is parented when its template is applied, so resources above it are reachable.
-			ResourceOwners = isControlTemplate ? [new ResourceOwner(dataRootExpr, templateEl)] : [],
+			ResourceOwners = isControlTemplate ? [new ResourceOwner(dataRootExpr, templateEl) { Given = true }] : [],
 			OuterResources = outerResources,
 			Outer = outer,
 		};
@@ -653,8 +654,10 @@ partial class XamlSourceGenerator
 		}
 
 		scope.Emit($"{ownerVar}.Resources ??= new global::BinaryVibrance.Vysara.ResourceDictionary();");
-		var owner = new ResourceOwner(ownerVar, propEl.Parent!);
-		scope.ResourceOwners.Add(owner);
+		var owner = scope.ResourceOwners.Find(o => o.Expr == ownerVar);
+		if (owner is null) // an object with Resources that is no element, and has no FindResource
+			scope.ResourceOwners.Add(owner = new ResourceOwner(ownerVar, propEl.Parent!) { OwnDictionary = $"{ownerVar}.Resources", Given = scope.FilledByCode.Contains(ownerVar) });
+		owner.Written = true;
 		foreach (var resEl in items)
 		{
 			if (resEl.Name.LocalName != "ResourceDictionary.MergedDictionaries")
@@ -753,7 +756,7 @@ partial class XamlSourceGenerator
 		{
 			if (IsMarkup(basedOn.Value, out var basedOnInner) && TryParseStaticResource(basedOnInner, out var baseKey))
 			{
-				if (UnfitBase(gen, scope, ownerVar, targetType, baseKey) is { } unfit)
+				if (UnfitBase(gen, scope, targetType, baseKey) is { } unfit)
 					gen.Report(InvalidLiteral, basedOn, basedOn.Value.Trim(), "BasedOn", "BinaryVibrance.Vysara.Style", $"a style for {targetType.Name} or a base of it; {unfit}");
 				basedOnInit = $" BasedOn = ({ResourceLookup(gen, scope, basedOn, ownerVar, baseKey)}) as global::BinaryVibrance.Vysara.Style,";
 			}
@@ -826,15 +829,21 @@ partial class XamlSourceGenerator
 
 	// Why the resource a BasedOn names can't be the base of a style for `targetType`, as in WinUI: it is no style, or a style
 	// for a type that isn't `targetType` or a base of it, whose setters may name properties the elements don't have. Null
-	// where it can be, or where this scope has written no resource with the key: the lookup then finds one at run time, if at
-	// all, in a dictionary that isn't seen here (above a template, or the application's).
-	private static string? UnfitBase(Gen gen, Scope scope, string ownerVar, INamedTypeSymbol targetType, string key)
+	// where it can be, or where the markup doesn't show which one the lookup finds: this scope has written no resource with the
+	// key, so it is found at run time, if at all, in a dictionary that isn't seen here (above a template, or the
+	// application's), or C# may have given another to an element nearer than the one that has it, or to that one's own
+	// dictionary, where the markup has it only in one merged into that.
+	private static string? UnfitBase(Gen gen, Scope scope, INamedTypeSymbol targetType, string key)
 	{
-		foreach (var owner in scope.ResourceOwners.Select(static o => o.Expr).Reverse().Prepend(ownerVar))
+		foreach (var owner in scope.AskedOwners)
 		{
 			// As ResourceDictionary.TryFind looks: the element's own dictionary, then those merged into it, the last first.
-			var held = scope.KeyedResources.Where(r => r.Owner == owner && r.Key == key).ToList();
-			if ((held.LastOrDefault(r => r.Dictionary == $"{owner}.Resources") ?? held.LastOrDefault()) is not { } found)
+			var held = scope.KeyedResources.Where(r => r.Owner == owner.Expr && r.Key == key).ToList();
+			var found = held.LastOrDefault(r => r.Dictionary == $"{owner.Expr}.Resources");
+			if (found is null && (owner.Given || scope.FilledByCode.Contains(owner.Expr)))
+				return null;
+			found ??= held.LastOrDefault();
+			if (found is null)
 				continue;
 			if (found.StyleFor is not { } baseType)
 				return $"'{key}' is no style";

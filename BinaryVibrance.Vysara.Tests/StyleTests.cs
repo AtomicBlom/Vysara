@@ -1,6 +1,8 @@
 using BinaryVibrance.Vysara.Controls;
+using BinaryVibrance.Vysara.Drawing;
 using BinaryVibrance.Vysara.Media;
 using BinaryVibrance.Vysara.Media.Imaging;
+using BinaryVibrance.Vysara.Tests.Sample;
 
 namespace BinaryVibrance.Vysara.Tests;
 
@@ -133,6 +135,102 @@ public sealed class StyleTests
 
 		tb.FontSize.ShouldBe(18f); // from base
 		tb.Text.ShouldBe("hello");   // from derived
+	}
+
+	/// <summary>A style is checked against its base as it is made, whichever of the two properties is given first.</summary>
+	[Test]
+	[Arguments(typeof(Border), typeof(TextBlock))]
+	[Arguments(typeof(FrameworkElement), typeof(Border))] // a base may be for a base class, not for a derived one
+	public void A_style_based_on_one_for_another_type_throws_as_it_is_made_naming_both(Type type, Type baseType)
+	{
+		var other = new Style { TargetType = baseType };
+
+		Func<Style>[] making =
+		[
+			() => new Style { TargetType = type, BasedOn = other },
+			() => new Style { BasedOn = other, TargetType = type },
+		];
+
+		foreach (var make in making)
+		{
+			var error = Should.Throw<ArgumentException>(() => { make(); });
+			error.ParamName.ShouldBe(nameof(Style.BasedOn));
+			error.Message.ShouldStartWith($"A style for {type.FullName} can't be based on a style for {baseType.FullName},");
+		}
+	}
+
+	/// <summary>A style that names no type is for whatever its own base is for, however many such styles there are on the
+	/// way to one that names it.</summary>
+	[Test]
+	public void A_wrong_base_is_found_through_styles_that_name_no_type()
+	{
+		var untyped = new Style { BasedOn = new Style { BasedOn = new Style { TargetType = typeof(TextBlock) } } };
+
+		Should.Throw<ArgumentException>(() => { _ = new Style { TargetType = typeof(Border), BasedOn = untyped }; })
+			.Message.ShouldContain(typeof(TextBlock).FullName!);
+		_ = new Style { TargetType = typeof(TextBlock), BasedOn = untyped };
+	}
+
+	[Test]
+	[Arguments(typeof(Border), typeof(Border))]
+	[Arguments(typeof(Border), typeof(FrameworkElement))]
+	[Arguments(typeof(Border), null)]
+	[Arguments(null, typeof(Border))]
+	public void A_style_based_on_one_for_its_type_or_a_base_of_it_or_for_none_applies_both(Type? type, Type? baseType)
+	{
+		var style = new Style
+		{
+			TargetType = type,
+			BasedOn = new Style { TargetType = baseType, Setters = { new Setter { Property = FrameworkElement.WidthProperty, Value = 10f } } },
+			Setters = { new Setter { Property = FrameworkElement.HeightProperty, Value = 20f } },
+		};
+
+		var border = new Border { Style = style };
+
+		border.Width.ShouldBe(10f);
+		border.Height.ShouldBe(20f);
+	}
+
+	// AppStyleView under an application whose resources have `appCard`, which a style in the view's template is based on.
+	private static AppStyleView InAnAppWith(Style appCard)
+	{
+		var app = new Border { Resources = new ResourceDictionary() };
+		app.Resources.Add("AppCard", appCard);
+		var root = new UIRoot(new DrawListId(0)) { Content = app };
+		var view = new AppStyleView();
+		view.InitializeComponent();
+		app.Child = view;
+		root.LayoutPass(new Size(400f, 400f));
+		return view;
+	}
+
+	/// <summary>The generator can't see the application's resources, so only the run-time check can say what is wrong with a
+	/// base from there.</summary>
+	[Test]
+	public void A_style_in_markup_based_on_one_for_another_type_in_the_applications_resources_throws_naming_both()
+	{
+		var error = Should.Throw<ArgumentException>(() => InAnAppWith(new Style
+		{
+			TargetType = typeof(TextBlock),
+			Setters = { new Setter { Property = TextBlock.FontSizeProperty, Value = 30f } },
+		}));
+
+		error.Message.ShouldContain(typeof(Border).FullName!);
+		error.Message.ShouldContain(typeof(TextBlock).FullName!);
+	}
+
+	[Test]
+	public void A_style_in_markup_takes_the_setters_of_its_base_in_the_applications_resources()
+	{
+		var view = InAnAppWith(new Style
+		{
+			TargetType = typeof(FrameworkElement),
+			Setters = { new Setter { Property = FrameworkElement.WidthProperty, Value = 10f } },
+		});
+
+		var card = (Border)((StackPanel)view.GetTemplateRoot()!).Children[0];
+		card.Width.ShouldBe(10f);
+		card.Height.ShouldBe(20f);
 	}
 
 	/// <summary>Every setter's value is checked before any is applied: a style with one the element refuses (here in its

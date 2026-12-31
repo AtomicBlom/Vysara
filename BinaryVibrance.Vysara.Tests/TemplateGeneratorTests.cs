@@ -341,8 +341,9 @@ public sealed class TemplateGeneratorTests
 
 		result.DiagnosticIds().ShouldBeEmpty();
 		code.ShouldContain("private static global::BinaryVibrance.Vysara.FrameworkElement __Template");
-		// The factory takes the view that builds it as well as the item, for a {vysara:RootBind} to start at.
-		code.ShouldContain("(global::Demo.V __page, object? __item)");
+		// The factory takes the view that builds it as well as the item, for a {vysara:RootBind} to start at, and the way to the
+		// resources above it, which the view's constructor may have given the view.
+		code.ShouldContain("(global::Demo.V __page, global::System.Func<string, object?> __resources, object? __item)");
 		code.ShouldContain("var __data = (global::Demo.Widget)__item!;");
 		code.ShouldContain("new global::BinaryVibrance.Vysara.Controls.DataTemplate { Factory = __item => __Template");
 	}
@@ -400,7 +401,7 @@ public sealed class TemplateGeneratorTests
 		var code = result.AllGeneratedText();
 
 		result.DiagnosticIds().ShouldBeEmpty();
-		code.ShouldContain(".ItemsPanel = new global::BinaryVibrance.Vysara.Controls.ItemsPanelTemplate { Factory = __Template");
+		code.ShouldContain(".ItemsPanel = new global::BinaryVibrance.Vysara.Controls.ItemsPanelTemplate { Factory = () => __Template");
 		code.ShouldContain("private static global::BinaryVibrance.Vysara.Controls.Panel __Template");
 		code.ShouldContain("global::BinaryVibrance.Vysara.Extensions.Virtualization.SetRowHeight(Host, 32f);");
 		code.ShouldContain("Host.Margin = new global::BinaryVibrance.Vysara.Thickness(2f);");
