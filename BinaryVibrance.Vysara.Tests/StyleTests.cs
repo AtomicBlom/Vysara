@@ -155,16 +155,16 @@ public sealed class StyleTests
 		{
 			var error = Should.Throw<ArgumentException>(() => { make(); });
 			error.ParamName.ShouldBe(nameof(Style.BasedOn));
-			error.Message.ShouldContain(type.FullName!);
-			error.Message.ShouldContain(baseType.FullName!);
+			error.Message.ShouldStartWith($"A style for {type.FullName} can't be based on a style for {baseType.FullName},");
 		}
 	}
 
-	/// <summary>A style that names no type is for whatever its own base is for.</summary>
+	/// <summary>A style that names no type is for whatever its own base is for, however many such styles there are on the
+	/// way to one that names it.</summary>
 	[Test]
-	public void A_wrong_base_is_found_through_a_style_that_names_no_type()
+	public void A_wrong_base_is_found_through_styles_that_name_no_type()
 	{
-		var untyped = new Style { BasedOn = new Style { TargetType = typeof(TextBlock) } };
+		var untyped = new Style { BasedOn = new Style { BasedOn = new Style { TargetType = typeof(TextBlock) } } };
 
 		Should.Throw<ArgumentException>(() => { _ = new Style { TargetType = typeof(Border), BasedOn = untyped }; })
 			.Message.ShouldContain(typeof(TextBlock).FullName!);
