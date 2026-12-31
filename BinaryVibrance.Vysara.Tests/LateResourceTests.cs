@@ -217,6 +217,26 @@ public sealed class LateResourceTests
 		((SolidColorBrush)Run(inside, found, fromCode: true).Found!).Color.ShouldBe(HdrColor.FromRgb(255, 0, 0));
 	}
 
+	/// <summary>A style can't be BasedOn one for another type (VYSARA012), but one further out than an application's own control
+	/// may not be the one it finds: the control's C# may have given it one that fits. What the markup writes on the control is
+	/// what is found there.</summary>
+	[Test]
+	public void A_base_for_another_type_is_not_reported_where_CSharp_may_have_supplied_a_nearer_one()
+	{
+		const string unfit = """<Style x:Key="Base" TargetType="TextBlock" />""";
+		const string found = "((Style?)((Style)Box.Resources![\"Derived\"]!).BasedOn)?.TargetType?.Name";
+		var box = $"""<Grid x:Name="Box"><Grid.Resources>{Derived}</Grid.Resources></Grid>""";
+
+		var (reported, value) = Run($"<Root.Resources>{unfit}</Root.Resources><local:Card>{box}</local:Card>", found, fromCode: true, Sealed);
+		value.ShouldBe("Border");
+		reported.ShouldBeEmpty();
+
+		Run($"<Root.Resources>{unfit}</Root.Resources><ContentControl>{box}</ContentControl>", "null", fromCode: false, Sealed)
+			.Reported.ShouldHaveSingleItem().Id.ShouldBe("VYSARA012");
+		Run($"<local:Card><local:Card.Resources>{unfit}</local:Card.Resources>{box}</local:Card>", "null", fromCode: true, Sealed)
+			.Reported.ShouldHaveSingleItem().Id.ShouldBe("VYSARA012");
+	}
+
 	/// <summary>An application's own control may have a Resources of its own that is no dictionary (a game's stock of ore),
 	/// which isn't what a {StaticResource} asks.</summary>
 	[Test]

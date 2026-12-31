@@ -686,7 +686,7 @@ partial class XamlSourceGenerator
 	// An attached property set as an attribute — `Grid.Row="0"`, or `vysara:Owner.Prop="…"` from the extension namespace:
 	// a call to the owner type's static Set<Prop>(element, value), the value converted for the setter's parameter type or
 	// produced by a value markup extension. Anything that does not resolve is reported as an error.
-	private static void EmitAttachedProperty(Gen gen, Scope scope, string targetVar, INamedTypeSymbol targetType, XAttribute attr)
+	private static void EmitAttachedProperty(Gen gen, Scope scope, string targetVar, INamedTypeSymbol targetType, HashSet<ISymbol> given, XAttribute attr)
 	{
 		var ns = attr.Name.Namespace == XNamespace.None ? Ui : attr.Name.Namespace;
 		var local = attr.Name.LocalName;
@@ -708,6 +708,7 @@ partial class XamlSourceGenerator
 			gen.Report(UnknownProperty, attr, targetType.ToDisplayString(), local);
 			return;
 		}
+		ReportIfGiven(gen, given, attr, targetType, setter);
 
 		var valueType = setter.Parameters[1].Type;
 		if (IsMarkup(attr.Value, out var bound) && (ParseXBind(bound) ?? ParseRootBind(attr.Parent!, bound)) is { } spec)
@@ -756,9 +757,8 @@ partial class XamlSourceGenerator
 	{
 		if (AttachesTo(setter, target))
 			return true;
-		if (SymbolEqualityComparer.Default.Equals(target, gen.PageType))
-			return gen.RootType is { IsSealed: false } root && AttachesTo(setter, root);
-		return BaseIsUnseen(gen, target);
+		return WithUnseenBase(gen, target) is { } view && (!SymbolEqualityComparer.Default.Equals(view, gen.PageType)
+			|| gen.RootType is { IsSealed: false } root && AttachesTo(setter, root));
 	}
 
 	// Whether the elements a style for `target` styles may have an ordinary property `declaring` declares, with a view's base
@@ -769,15 +769,19 @@ partial class XamlSourceGenerator
 			return true;
 		if (declaring.IsSealed)
 			return false;
-		return SymbolEqualityComparer.Default.Equals(target, gen.PageType)
-			? gen.RootType is { IsSealed: false } root && InheritsFrom(root, declaring)
-			: BaseIsUnseen(gen, target);
+		return WithUnseenBase(gen, target) is { } view && (!SymbolEqualityComparer.Default.Equals(view, gen.PageType)
+			|| gen.RootType is { IsSealed: false } root && InheritsFrom(root, declaring));
 	}
 
-	// Whether `type` may derive from something the generator can't see: a class of the view's own assembly that names no base,
-	// as a view's code-behind may leave to its markup.
-	private static bool BaseIsUnseen(Gen gen, INamedTypeSymbol type) =>
-		type.BaseType is { SpecialType: SpecialType.System_Object } && SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, gen.Compilation.Assembly);
+	// The class that `type` is, or derives from, which may have a base the generator can't see: one of the view's own assembly
+	// that names no base, as a view's code-behind may leave to its markup. Null where every base of `type` is seen.
+	private static INamedTypeSymbol? WithUnseenBase(Gen gen, INamedTypeSymbol type)
+	{
+		var last = type;
+		while (last.BaseType is { SpecialType: not SpecialType.System_Object } named)
+			last = named;
+		return last.BaseType is not null && SymbolEqualityComparer.Default.Equals(last.ContainingAssembly, gen.Compilation.Assembly) ? last : null;
+	}
 
 	// The static Set<Prop>(target, value) an attached property `Owner.Prop` is set through, with the owner resolved in XML
 	// namespace `ns`; null when either does not resolve, with `owner` null when the type itself is unknown.
@@ -786,6 +790,55 @@ partial class XamlSourceGenerator
 		owner = property.Length > 0 ? ResolveType(gen.Compilation, ns, ownerName) : null;
 		return owner is null ? null : AttachedSetter(gen, owner, property);
 	}
+
+	// Report each attribute of `el` that isn't one of `taken`, where `el` is markup the generator reads rather than an object
+	// it builds: a Style, a style's Setter, a property element. An x: directive there means nothing either, x:Name included,
+	// but for x:Uid, which is ignored with a warning wherever it is, as an attribute in a foreign namespace is. `takes` tells
+	// the reader what `el` does take.
+	private static void ReportOtherAttributes(Gen gen, XElement el, string takes, params XName[] taken)
+	{
+		foreach (var attr in el.Attributes())
+		{
+			var ns = attr.Name.Namespace;
+			var local = attr.Name.LocalName;
+			if (attr.IsNamespaceDeclaration || IsIgnorable(el, ns) || taken.Contains(attr.Name))
+				continue;
+			if (ns == X && local == "Uid")
+				IsDirective(gen, el, attr);
+			else if (ns != X && ns != XNamespace.None && ns != ExtensionNs && !local.Contains('.'))
+				gen.Report(IgnoredContent, attr, $"attribute '{local}' in XML namespace '{ns.NamespaceName}'");
+			else if (ns == X || el.Name.LocalName.Contains('.'))
+				gen.Report(OutsideSubset, attr, $"'{(ns == X ? "x:" : "")}{local}' on <{el.Name.LocalName}>", takes);
+			else
+				gen.Report(UnknownProperty, attr, el.Name.LocalName, local);
+		}
+	}
+
+	// Report every attribute on a property element (<Owner.Prop>) below `el`, whatever reads that element: as in WinUI it
+	// takes none, since it is only the property's value.
+	private static void ReportPropertyElementAttributes(Gen gen, XElement el)
+	{
+		foreach (var child in el.Elements())
+		{
+			if (IsIgnorable(child, child.Name.Namespace))
+				continue;
+			if (child.Name.LocalName.Contains('.'))
+				ReportOtherAttributes(gen, child, " (a property element takes no attributes, only the property's value inside it)");
+			ReportPropertyElementAttributes(gen, child);
+		}
+	}
+
+	// Note in `given`, which holds what an object's markup has set so far, that `at` sets `property`: a property of the
+	// object, or the setter of an attached one. A property set already is reported, since this value would quietly replace
+	// the first.
+	private static void ReportIfGiven(Gen gen, HashSet<ISymbol> given, XObject at, INamedTypeSymbol type, ISymbol property)
+	{
+		if (!given.Add(property))
+			ReportTwice(gen, at, property is IMethodSymbol setter ? $"{setter.ContainingType.Name}.{setter.Name.Substring("Set".Length)}" : $"{type.Name}.{property.Name}");
+	}
+
+	private static void ReportTwice(Gen gen, XObject at, string property) =>
+		gen.Report(OutsideSubset, at, $"Setting {property} twice", " (set it once, as an attribute, a property element or content)");
 
 	private static bool TryValidateName(Gen gen, Scope scope, XAttribute? nameAttr)
 	{

@@ -266,6 +266,7 @@ public sealed class VisualStateSetterTests
 	[Arguments("""<Setter Value="Collapsed" />""", "VYSARA020")]                                 // no target
 	[Arguments("""<Setter Target="Box.Visibility" Value="Visible"><Setter.Value>Collapsed</Setter.Value></Setter>""", "VYSARA020")] // two values
 	[Arguments("""<Setter Target="Box.Background"><Setter.Value><TranslateTransform /></Setter.Value></Setter>""", "VYSARA020")] // not a brush
+	[Arguments("""<Setter Target="Box.Background"><SolidColorBrush Color="Red" /></Setter>""", "VYSARA020")] // no <Setter.Value> round it
 	[Arguments("""<Setter Property="Opacity" Value="0" />""", "VYSARA025")]                      // a style's form
 	[Arguments("""<Setter Target="Box.Visibility" Value="Collapsed" Bogus="1" />""", "VYSARA004")]
 	[Arguments("""<DiscreteObjectKeyFrame KeyTime="0" Value="1" />""", "VYSARA020")]              // not a setter

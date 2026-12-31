@@ -945,6 +945,7 @@ public sealed class VisualTransitionTests
 	[Arguments("""<VisualTransition GeneratedDuration="soon" />""", "VYSARA012")]
 	[Arguments("""<VisualTransition><Border /></VisualTransition>""", "VYSARA025")]            // holds a Storyboard
 	[Arguments("""<VisualTransition><Storyboard /><Storyboard /></VisualTransition>""", "VYSARA025")]
+	[Arguments("""<VisualTransition><VisualTransition.GeneratedEasingFunction><SineEase /></VisualTransition.GeneratedEasingFunction><VisualTransition.GeneratedEasingFunction><CubicEase /></VisualTransition.GeneratedEasingFunction></VisualTransition>""", "VYSARA025")]
 	[Arguments("""<Storyboard />""", "VYSARA020")]                                             // not a transition
 	[Arguments("""text""", "VYSARA020")]
 	public void A_bad_transition_diagnoses(string transitions, string id) =>
