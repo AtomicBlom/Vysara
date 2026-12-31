@@ -2,7 +2,7 @@
 <!--
 	Hot-reload fixture for resources on an unsealed root. The view derives from ContentControl, so a rebuild re-runs
 	InitializeComponent on the same object, whose resource dictionary survives: the merged dictionaries must be rebuilt,
-	not appended to, and {StaticResource} must still resolve through them.
+	not appended to, and {StaticResource} must still resolve through them. They are merged in two places, which both count.
 -->
 <ContentControl xmlns="https://github.com/AtomicBlom/Vysara/ui"
 				xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -19,6 +19,11 @@
 			<Style x:Key="Emphasis" TargetType="TextBlock" BasedOn="{StaticResource Heading}">
 				<Setter Property="Opacity" Value="0.5" />
 			</Style>
+			<ResourceDictionary.MergedDictionaries>
+				<ResourceDictionary>
+					<Style x:Key="Caption" TargetType="TextBlock" />
+				</ResourceDictionary>
+			</ResourceDictionary.MergedDictionaries>
 		</ResourceDictionary>
 	</ContentControl.Resources>
 	<Border>

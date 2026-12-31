@@ -103,6 +103,7 @@ public sealed class MarkupFormsTests
 		Virtualization.GetRowHeight(view.Rows.ItemsHost.ShouldBeOfType<VirtualizingStackPanel>()).ShouldBe(32f);
 	}
 
+	/// <summary>Dictionaries merged in two places are all kept, and a rebuild merges none of them twice.</summary>
 	[Test]
 	public void An_unsealed_root_rebuilds_its_merged_dictionaries_in_place()
 	{
@@ -110,11 +111,13 @@ public sealed class MarkupFormsTests
 		view.InitializeComponent();
 		view.Heading.FontSize.ShouldBe(24f);    // BasedOn a style in the merged dictionary
 		view.Heading.Opacity.ShouldBe(0.5f);
+		view.FindResource("Heading").ShouldNotBeNull();
+		view.FindResource("Caption").ShouldNotBeNull();
 
 		var before = view.Heading;
 		view.RebuildComponent();
 
-		view.Resources!.MergedDictionaries.Count.ShouldBe(1);
+		view.Resources!.MergedDictionaries.Count.ShouldBe(2);
 		view.Heading.ShouldNotBeSameAs(before);
 		view.Heading.FontSize.ShouldBe(24f);
 		view.Heading.Opacity.ShouldBe(0.5f);

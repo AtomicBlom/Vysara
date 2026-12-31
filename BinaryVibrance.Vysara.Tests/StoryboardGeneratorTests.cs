@@ -414,6 +414,35 @@ public sealed class StoryboardGeneratorTests
 		diagnostic.GetMessage().ShouldContain("needs a Storyboard.TargetProperty");
 	}
 
+	/// <summary>Such an animation would run and set nothing. A path that names its owner resolves without a target, so the
+	/// missing name is what is reported, and only once.</summary>
+	[Test]
+	[Arguments("<DoubleAnimation To=\"1\"\nStoryboard.TargetProperty=\"(UIElement.Opacity)\" />", "VYSARA021", "there is no Storyboard.TargetName")]
+	[Arguments("<DoubleAnimation To=\"1\"\nStoryboard.TargetProperty=\"Opacity\" />", "VYSARA021", "there is no Storyboard.TargetName")]
+	[Arguments("<ObjectAnimationUsingKeyFrames\nStoryboard.TargetProperty=\"(UIElement.Visibility)\"><DiscreteObjectKeyFrame KeyTime=\"0\" Value=\"Collapsed\" /></ObjectAnimationUsingKeyFrames>", "VYSARA021", "there is no Storyboard.TargetName")]
+	[Arguments("<!-- a line above -->\n<DoubleAnimation Storyboard.TargetName=\"Box\" To=\"1\" />", "VYSARA020", "DoubleAnimation (needs a Storyboard.TargetProperty)")]
+	[Arguments("<!-- a line above -->\n<DoubleAnimation To=\"1\" />", "VYSARA020", "DoubleAnimation (needs a Storyboard.TargetProperty)")]
+	public void An_animation_that_names_no_element_or_no_property_is_an_error_at_its_line(string animation, string id, string message)
+	{
+		var xaml = View(animation);
+		var diagnostic = XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldHaveSingleItem();
+		diagnostic.Id.ShouldBe(id);
+		diagnostic.GetMessage().ShouldContain(message);
+		xaml.Split('\n')[diagnostic.Location.GetLineSpan().StartLinePosition.Line].ShouldStartWith(animation.Split('\n')[1]);
+	}
+
+	[Test]
+	[Arguments("<DoubleAnimation Storyboard.TargetName=\"Box\" Storyboard.TargetProperty=\"Opacity\" To=\"1\"><DoubleAnimation.EasingFunction><SineEase /></DoubleAnimation.EasingFunction>\n<DoubleAnimation.EasingFunction><CubicEase /></DoubleAnimation.EasingFunction></DoubleAnimation>", "DoubleAnimation.EasingFunction")]
+	[Arguments("<DoubleAnimationUsingKeyFrames Storyboard.TargetName=\"Box\" Storyboard.TargetProperty=\"Opacity\"><EasingDoubleKeyFrame KeyTime=\"0:0:1\" Value=\"1\"><EasingDoubleKeyFrame.EasingFunction><SineEase /></EasingDoubleKeyFrame.EasingFunction>\n<EasingDoubleKeyFrame.EasingFunction><CubicEase /></EasingDoubleKeyFrame.EasingFunction></EasingDoubleKeyFrame></DoubleAnimationUsingKeyFrames>", "EasingDoubleKeyFrame.EasingFunction")]
+	public void A_second_easing_function_is_VYSARA025_at_its_line(string animation, string property)
+	{
+		var xaml = View(animation);
+		var diagnostic = XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldHaveSingleItem();
+		diagnostic.Id.ShouldBe("VYSARA025");
+		diagnostic.GetMessage().ShouldStartWith($"Setting {property} twice");
+		xaml.Split('\n')[diagnostic.Location.GetLineSpan().StartLinePosition.Line].ShouldStartWith(animation.Split('\n')[1]);
+	}
+
 	[Test]
 	public void A_bad_object_keyframe_value_names_the_property_and_its_type()
 	{
