@@ -404,17 +404,45 @@ partial class XamlSourceGenerator
 
 	// A {StaticResource key} lookup made while the tree is being built. No element is parented until its subtree is done,
 	// so `fromVar`'s own Parent chain does not reach the markup ancestors yet: the lookup asks `fromVar`, then each markup
-	// ancestor whose resources are already emitted, innermost first. Each FindResource also walks that element's runtime
-	// Parent chain, which is how a template reaches the resources above the control it templates. Null for `fromVar` is an
-	// object that is no element (a brush's stop, a TextHighlighter), which has no resources and no parent of its own.
+	// ancestor whose resources are already emitted, innermost first, and in a DataTemplate or an ItemsPanelTemplate then what
+	// is above the template (EmitOuterResources). Each FindResource also walks that element's runtime Parent chain, which is
+	// how a ControlTemplate reaches the resources above the control it templates. Null for `fromVar` is an object that is no
+	// element (a brush's stop, a TextHighlighter), which has no resources and no parent of its own.
 	private static string ResourceLookup(Scope scope, string? fromVar, string key)
 	{
 		var owners = scope.ResourceOwners.AsEnumerable().Reverse().Where(owner => owner != fromVar);
 		if (fromVar is not null)
 			owners = owners.Prepend(fromVar);
-		var lookup = string.Join(" ?? ", owners.Select(owner => $"{owner}.FindResource({Quote(key)})"));
+		var lookups = owners.Select(owner => $"{owner}.FindResource({Quote(key)})");
+		if (scope.OuterResources is { } outer)
+			lookups = lookups.Append($"{outer}({Quote(key)})");
+		var lookup = string.Join(" ?? ", lookups);
 		return lookup.Length > 0 ? lookup : "(object?)null";
 	}
+
+	// The delegate a DataTemplate or an ItemsPanelTemplate written in `scope` finds the resources above it with: the
+	// dictionaries its markup ancestors have by then, innermost first, then whatever `scope` itself was given. WinUI resolves
+	// a template's {StaticResource}s from where the template is written, not from where what it builds is shown, so each
+	// ancestor is asked for its own dictionary alone: its FindResource would go on up the run-time tree, through the templates
+	// of the controls between. Only the control a ControlTemplate is applied to is asked for what is above it, since that is
+	// where its template finds everything. Null where nothing above has resources.
+	private static string? EmitOuterResources(Gen gen, Scope scope)
+	{
+		var control = scope.IsControlTemplate ? scope.DataRootExpr : null;
+		var owners = scope.ResourceOwners.AsEnumerable().Reverse().Where(owner => owner != control).ToList();
+		if (owners.Count == 0 && control is null)
+			return scope.OuterResources;
+
+		var beyond = control is not null ? $"{control}.FindResource(__key)"
+			: scope.OuterResources is { } outer ? $"{outer}(__key)"
+			: "null";
+		var found = string.Join(" || ", owners.Select(static (owner, i) => $"{owner}.Resources?.TryFind(__key, out {(i == 0 ? "var " : "")}__value) == true"));
+		var resources = NewName(gen, "__resources");
+		scope.Emit($"{ResourcesDelegate} {resources} = __key => {(found.Length > 0 ? $"{found} ? __value : " : "")}{beyond};");
+		return resources;
+	}
+
+	private const string ResourcesDelegate = "global::System.Func<string, object?>";
 
 	// "Owner.Member", "prefix:Owner.Member" or "Namespace.Owner.Member" → a static field, property or enum member that
 	// the generated code, which is part of the page class, can access.

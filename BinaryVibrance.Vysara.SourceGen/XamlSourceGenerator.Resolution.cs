@@ -608,24 +608,41 @@ partial class XamlSourceGenerator
 			t.GetMembers("Add").OfType<IMethodSymbol>().Any(m => m is { MethodKind: MethodKind.Ordinary, Parameters.Length: 1 });
 	}
 
-	// The type a child element must be to go into `target` on `owner`: what a collection's one-argument Add takes, or the
-	// property's own type. Null where it can't be told, which the C# compiler then checks.
-	private static ITypeSymbol? ContentItemType(INamedTypeSymbol owner, ContentTarget target)
+	// The types a child element may be to go into `target` on `owner`: what each Add of a collection that can be called with
+	// one argument takes, or the property's own type. Empty where they don't tell (a generic Add or a params one), which the
+	// C# compiler then checks.
+	private static List<ITypeSymbol> ContentItemTypes(INamedTypeSymbol owner, ContentTarget target)
 	{
-		for (INamedTypeSymbol? t = owner; t is not null; t = t.BaseType)
-		{
-			if (t.GetMembers(target.Name).OfType<IPropertySymbol>().FirstOrDefault() is not { } prop)
-				continue;
-			if (!target.IsCollection)
-				return prop.Type;
-			foreach (var holder in new[] { prop.Type }.Concat(prop.Type.AllInterfaces))
-			{
-				if (holder.GetMembers("Add").OfType<IMethodSymbol>().FirstOrDefault(m => m is { MethodKind: MethodKind.Ordinary, Parameters.Length: 1 }) is { } add)
-					return add.Parameters[0].Type;
-			}
-			return null;
-		}
-		return null;
+		if (FindAnyProperty(owner, target.Name) is not { } prop)
+			return [];
+		if (!target.IsCollection)
+			return [prop.Type];
+		var adds = new List<IMethodSymbol>();
+		for (var t = prop.Type as INamedTypeSymbol; t is not null; t = t.BaseType)
+			adds.AddRange(Adds(t));
+		// An interface's bases are the interfaces it extends, each with Adds of its own.
+		if (adds.Count == 0 || prop.Type.TypeKind == TypeKind.Interface)
+			adds.AddRange(prop.Type.AllInterfaces.SelectMany(Adds));
+		return adds.Any(static add => add.IsGenericMethod || add.Parameters[0].IsParams)
+			? []
+			: [.. adds.Select(static add => add.Parameters[0].Type).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default)];
+
+		static IEnumerable<IMethodSymbol> Adds(INamedTypeSymbol t) =>
+			t.GetMembers("Add").OfType<IMethodSymbol>().Where(static m => m is { MethodKind: MethodKind.Ordinary, Parameters.Length: > 0 }
+				&& m.Parameters.Skip(1).All(static p => p.IsOptional || p.IsParams));
+	}
+
+	// Whether `child` is of a type that `target` on `owner` can't take, reported where it is written rather than left to a C#
+	// error in generated code.
+	private static bool ReportWrongChild(Gen gen, INamedTypeSymbol owner, ContentTarget target, XElement child)
+	{
+		var types = ContentItemTypes(owner, target);
+		if (types.Count == 0
+			|| ResolveType(gen.Compilation, child.Name.Namespace == XNamespace.None ? Ui : child.Name.Namespace, child.Name.LocalName) is not { } childType
+			|| types.Any(type => gen.Compilation.ClassifyConversion(childType, type).IsImplicit))
+			return false;
+		gen.Report(WrongChildType, child, owner.Name, childType.Name, target.Name, string.Join(" or ", types.Select(static type => type.Name)));
+		return true;
 	}
 
 	// Whether markup can build an element of `type`: a class that isn't abstract or a struct, with a parameterless

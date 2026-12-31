@@ -172,6 +172,10 @@ public sealed class XamlSubsetContractTests
 		("TextBlock.TextHighlighters", """<TextBlock Text="your own warmth"><TextBlock.TextHighlighters><TextHighlighter Foreground="Orange"><TextHighlighter.Ranges><TextRange StartIndex="9" Length="6" /></TextHighlighter.Ranges></TextHighlighter></TextBlock.TextHighlighters></TextBlock>"""),
 		("{StaticResource} on an object that is no element: from the markup above it, from the dictionary it is in, in a template", """<StackPanel.Resources><SolidColorBrush x:Key="Warm" Color="Orange" /><TextHighlighter x:Key="Mark" Foreground="{StaticResource Warm}" /></StackPanel.Resources>""" + Highlighted("""<TextRange Length="1" />""", "{StaticResource Warm}") + """<ContentControl><ContentControl.Template><ControlTemplate TargetType="ContentControl">""" + Highlighted("""<TextRange Length="1" />""", "{StaticResource Warm}") + """</ControlTemplate></ContentControl.Template></ContentControl>"""),
 		("{StaticResource} on an object that is no element, with no resources above it", Highlighted("""<TextRange Length="1" />""", "{StaticResource Warm}")),
+		("{StaticResource} in a DataTemplate and an ItemsPanelTemplate from the markup above them, in a template nested in another, and in one in a ControlTemplate", """<StackPanel.Resources><SolidColorBrush x:Key="Warm" Color="Orange" /></StackPanel.Resources><ItemsControl ItemsSource="{x:Bind Rows}"><ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Background="{StaticResource Warm}" /></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate x:DataType="local:Row"><StackPanel Background="{StaticResource Warm}"><StackPanel.Resources><SolidColorBrush x:Key="Cool" Color="Blue" /><Style x:Key="Tinted" TargetType="Border"><Setter Property="BorderBrush" Value="{StaticResource Warm}" /></Style></StackPanel.Resources><ItemsControl ItemsSource="{x:Bind Children, Mode=OneWay}"><ItemsControl.ItemTemplate><DataTemplate><Border Background="{StaticResource Cool}" Style="{StaticResource Tinted}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl><ContentControl><ContentControl.Template><ControlTemplate TargetType="ContentControl"><ItemsControl><ItemsControl.ItemTemplate><DataTemplate><Border Background="{StaticResource Warm}" /></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></ControlTemplate></ContentControl.Template></ContentControl>"""),
+		("property element: a collection that adds more than one type", """<local:Shelf><local:Shelf.Goods><SolidColorBrush Color="Red" /><TextBlock /><Border /></local:Shelf.Goods></local:Shelf>"""),
+		("property element: a collection that is an interface extending two", """<local:Shelf><local:Shelf.Mixed><SolidColorBrush Color="Red" /><TextBlock /></local:Shelf.Mixed></local:Shelf>"""),
+		("property element: a collection whose Add is generic, and one whose Add takes params", """<local:Shelf><local:Shelf.Any><TextBlock /></local:Shelf.Any><local:Shelf.Many><SolidColorBrush Color="Red" /></local:Shelf.Many></local:Shelf>"""),
 		("{x:Bind} on a TextHighlighter, and OneTime on a TextRange of a DataTemplate", """<ItemsControl ItemsSource="{x:Bind Rows}"><ItemsControl.ItemTemplate><DataTemplate x:DataType="local:Row">""" + Highlighted("""<TextRange StartIndex="{x:Bind Title.Length}" Length="1" />""", "{x:Bind Tint, Mode=OneWay}") + """</DataTemplate></ItemsControl.ItemTemplate></ItemsControl>"""),
 		("ScrollViewer's scroll bar visibilities and scroll modes", """<ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Hidden" HorizontalScrollMode="Disabled" VerticalScrollMode="Auto" />"""),
 		("Width and Height Auto, as a value and as an animation's key", """<Border Width="Auto" Height="Auto" />""" + States("""<ObjectAnimationUsingKeyFrames Storyboard.TargetName="Box" Storyboard.TargetProperty="(FrameworkElement.Width)"><DiscreteObjectKeyFrame KeyTime="0" Value="Auto" /></ObjectAnimationUsingKeyFrames>""")),
@@ -226,6 +230,8 @@ public sealed class XamlSubsetContractTests
 		("a duration that is not a number", States("""<DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="Opacity" To="0.5" Duration="NaN" />"""), "VYSARA012"),
 		("a negative duration", States("""<DoubleAnimation Storyboard.TargetName="Box" Storyboard.TargetProperty="Opacity" To="0.5" Duration="-0:0:1" />"""), "VYSARA012"),
 		("a child its parent's content can't take", """<StackPanel><SolidColorBrush Color="Red" /></StackPanel>""", "VYSARA026"),
+		("an object a collection can't take, in the collection's property element", """<StackPanel><StackPanel.Children><SolidColorBrush Color="Red" /></StackPanel.Children></StackPanel>""", "VYSARA026"),
+		("an object that is no TextRange in a TextHighlighter's Ranges", Highlighted("""<SolidColorBrush Color="Red" />"""), "VYSARA026"),
 		("an element of an abstract type", """<Border><Border.Background><Brush /></Border.Background></Border>""", "VYSARA025"),
 		("an element with no parameterless constructor the generated class reaches", """<Image><Image.Source><vysara:HostImageSource /></Image.Source></Image>""", "VYSARA025"),
 		("a property with no public setter, as in WinUI", """<ScrollViewer ExtentHeight="200" />""", "VYSARA004"),
@@ -398,6 +404,12 @@ public sealed class XamlSubsetContractTests
 				public BinaryVibrance.Vysara.Media.PointCollection Points { get; set; } = new();
 				public BinaryVibrance.Vysara.Media.DoubleCollection Dashes { get; set; } = new();
 			}
+			public sealed class Shelf : BinaryVibrance.Vysara.Controls.ContentControl { public Goods Goods { get; } = new(); public IMixed Mixed { get; } = null!; public Any Any { get; } = new(); public Many Many { get; } = new(); }
+			public class Texts { public void Add(BinaryVibrance.Vysara.Controls.TextBlock text) { } }
+			public sealed class Goods : Texts { public void Add(BinaryVibrance.Vysara.Media.Brush brush) { } public void Add(BinaryVibrance.Vysara.Controls.Border border, int at = 0) { } }
+			public interface IMixed : System.Collections.Generic.ICollection<BinaryVibrance.Vysara.Media.Brush>, System.Collections.Generic.ICollection<BinaryVibrance.Vysara.Controls.TextBlock> { }
+			public sealed class Any { public void Add<T>(T item) { } }
+			public sealed class Many { public void Add(params BinaryVibrance.Vysara.Media.Brush[] brushes) { } }
 		}
 		""";
 }
