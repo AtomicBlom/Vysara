@@ -486,6 +486,23 @@ public sealed class StoryboardGeneratorTests
 		XamlGeneratorHarness.CompileErrors(xaml, CodeBehind).ShouldBeEmpty();
 	}
 
+	/// <summary>Any other element there is reported on its line, and one beside the visual state groups too.</summary>
+	[Test]
+	[Arguments(InADoubleAnimation, "{0}")]
+	[Arguments(InDoubleKeyFrames, "<EasingDoubleKeyFrame KeyTime=\"0:0:1\" Value=\"1\">{0}</EasingDoubleKeyFrame>")]
+	[Arguments(InObjectKeyFrames, "<DiscreteObjectKeyFrame KeyTime=\"0\" Value=\"Collapsed\">{0}</DiscreteObjectKeyFrame>")]
+	[Arguments(null, null)]
+	public void An_element_that_a_storyboards_markup_does_not_take_is_VYSARA020_at_its_line(string? animation, string? content)
+	{
+		const string stray = "\n<TextBlock />\n";
+		var xaml = animation is null
+			? View("").Replace("<VisualStateGroup ", stray + "<VisualStateGroup ")
+			: View(string.Format(animation, string.Format(content!, stray)));
+		var diagnostic = XamlGeneratorHarness.Run(xaml, CodeBehind).Diagnostics.ShouldHaveSingleItem();
+		diagnostic.Id.ShouldBe("VYSARA020");
+		xaml.Split('\n')[diagnostic.Location.GetLineSpan().StartLinePosition.Line].ShouldStartWith("<TextBlock />");
+	}
+
 	/// <summary>WinUI makes a field for each named one and takes a key without a use for it; the state plays the same without
 	/// either.</summary>
 	[Test]
