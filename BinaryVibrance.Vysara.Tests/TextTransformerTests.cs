@@ -129,9 +129,8 @@ public sealed class TextTransformerTests
 				origins[glyph.Index] = told = [];
 			told.Add(glyph.Origin);
 		})));
-		// Nothing here is a whole binary fraction, so to add the shadow's offset and take it off again would round
-		(text.FontSize, text.TextAlignment, text.Width) = (6.7f, TextAlignment.Center, 233f);
-		TextEffects.SetShadowOffset(text, new Point(0.07f, 0.03f));
+		// To add the shadow's offset to these places and take it off again rounds, for several of the letters
+		(text.FontSize, text.TextAlignment, text.Width) = (18f, TextAlignment.Center, 333f);
 		Draw(text);
 
 		origins.Count.ShouldBe(38);
