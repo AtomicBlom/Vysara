@@ -528,19 +528,23 @@ public sealed class TextTransformerTests
 	}
 
 	// Draws an A and the V after it closer together, as a shaper that kerns does: by what the first of them advances. A
-	// joiner takes no room, has no glyph, and is kerned across.
+	// joiner takes no room, has no glyph, and is kerned across. Nor has an accent, and a letter with one is closer to
+	// what is before it than the letter alone.
 	private sealed class KerningShaper : ITextShaper
 	{
 		public const float Kerning = 0.2f;
 		public const char Joiner = '\u200D';
+		public const char Accent = '\u0301';
 
 		public float Shape(ReadOnlySpan<char> text, IGlyphSource source, FontFeatureSet features, List<ShapedGlyph> output)
 		{
 			var pen = 0f;
 			for (var i = 0; i < text.Length; i++)
 			{
-				if (text[i] == Joiner)
+				if (text[i] is Joiner or Accent)
 					continue;
+				if (i > 0 && i + 1 < text.Length && text[i + 1] == Accent)
+					pen -= Kerning;
 				if (source.TryGetGlyph(text[i], out var glyph) && glyph.HasGeometry)
 					output.Add(new ShapedGlyph(glyph, pen, 0f, 0f, i));
 				pen += source.Advance(text[i]);
@@ -585,6 +589,25 @@ public sealed class TextTransformerTests
 		var between = TextEffects.GetCharacterRect(text, 1);
 		(between.X, between.Width).ShouldBe((TextEffects.GetCharacterRect(text, 2).X, 0f));
 		between.X.ShouldBe(kerned, 1e-3f);
+	}
+
+	/// <summary>The width of the letter alone is more than that of the letter with its accent, and there is no glyph after them to
+	/// tell where they end.</summary>
+	[Test]
+	[Arguments("")]
+	[Arguments(" ")]
+	public void An_accent_that_brings_its_letter_closer_ends_where_the_letter_does(string after)
+	{
+		var root = Root(Text($"bi{KerningShaper.Accent}{after}"));
+		root.Font = ShapedRunCacheTests.StandaloneAtlas(new KerningShaper());
+		Draw(root);
+		var text = (TextBlock)root.Content!;
+
+		var (letter, accent) = (TextEffects.GetCharacterRect(text, 1), TextEffects.GetCharacterRect(text, 2));
+		letter.X.ShouldBe((root.Font.Advance('b') - KerningShaper.Kerning) * FontSize, 1e-3f);
+		letter.Width.ShouldBe(root.Font.Advance('i') * FontSize, 1e-3f);
+		(accent.X, accent.Width).ShouldBe((letter.Right, 0f));
+		TextEffects.GetCharacterRect(text, 3).X.ShouldBe(letter.Right, 1e-3f);
 	}
 
 	/// <summary>The ellipsis's glyph goes with the last character kept, but isn't where that character lies.</summary>

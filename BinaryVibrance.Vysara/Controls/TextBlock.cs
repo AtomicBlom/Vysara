@@ -222,15 +222,19 @@ public sealed class TextBlock : FrameworkElement
 		var first = Math.Min(index - line.Start, line.Length);
 		if (first > 0 && first < line.Length && char.IsSurrogatePair(characters[first - 1], characters[first]))
 			first--;
-		var next = first + (first + 1 < line.Length && char.IsSurrogatePair(characters[first], characters[first + 1]) ? 2 : 1);
 		var left = PenAt(first, characters);
-		var right = first < line.Length ? PenAt(next, characters) : left;
+		var right = first < line.Length ? PenAt(After(first, characters), characters) : left;
 		var lineHeight = font.LineHeight * FontSize;
 		return new Rect(line.PenStart(TextAlignment.ToComposition(), LayoutRect.Width, FontSize) + left, l * lineHeight, right - left, lineHeight);
 
+		// The index past a character, which may take two
+		static int After(int at, ReadOnlySpan<char> characters) =>
+			at + (at + 1 < characters.Length && char.IsSurrogatePair(characters[at], characters[at + 1]) ? 2 : 1);
+
 		// Where the pen is before a character of the line. Kerning moves a glyph against the one before it, which only the
-		// glyph tells. A character with no glyph of its own (a space, the second letter of a ligature, a joiner) lies past the
-		// width of what is before it, or at the next glyph where that is kerned back over it.
+		// glyph tells. A character with no glyph of its own (a space, the second letter of a ligature, a joiner, an accent) lies
+		// past the width of what is before it, but no further than its own end or the next glyph, either of which can be nearer:
+		// a letter with an accent kerns unlike the letter alone.
 		float PenAt(int at, ReadOnlySpan<char> characters)
 		{
 			if (at == 0)
@@ -246,7 +250,10 @@ public sealed class TextBlock : FrameworkElement
 					return next * FontSize;
 				break;
 			}
-			return MathF.Min(font.Shaper.Measure(characters[..at], font, features), next) * FontSize;
+			var pen = MathF.Min(font.Shaper.Measure(characters[..at], font, features), next);
+			if (at < line.Length)
+				pen = MathF.Min(pen, font.Shaper.Measure(characters[..After(at, characters)], font, features));
+			return pen * FontSize;
 		}
 	}
 
