@@ -297,7 +297,7 @@ public sealed class TextBox : Control
 
 	private void OnCharacterReceived(object sender, RoutedEventArgs e)
 	{
-		// Windows sends one of these for Ctrl+Backspace too, and it is above the letters
+		// Windows sends a control character for Ctrl+Backspace, which comes after the letters
 		if (e is not CharacterReceivedRoutedEventArgs c || char.IsControl(c.Character))
 			return;
 		ReplaceSelection(c.Character.ToString());
@@ -310,14 +310,13 @@ public sealed class TextBox : Control
 			return;
 		var control = (key.Modifiers & ModifierKeys.Control) != 0;
 		var shift = (key.Modifiers & ModifierKeys.Shift) != 0;
-		var byWord = control;
 
 		switch (key.Key)
 		{
-			case VirtualKey.Back when byWord: DeleteWordBefore(); break;
-			case VirtualKey.Delete when byWord: DeleteWordAfter(); break;
-			case VirtualKey.Left when byWord: MoveCaret(WordToTheLeft(shift), shift); break;
-			case VirtualKey.Right when byWord: MoveCaret(WordToTheRight(shift), shift); break;
+			case VirtualKey.Back when control: DeleteWordBefore(); break;
+			case VirtualKey.Delete when control: DeleteWordAfter(); break;
+			case VirtualKey.Left when control: MoveCaret(WordToTheLeft(shift), shift); break;
+			case VirtualKey.Right when control: MoveCaret(WordToTheRight(shift), shift); break;
 			case VirtualKey.Back: Backspace(); break;
 			case VirtualKey.Delete: DeleteForward(); break;
 			case VirtualKey.Left: MoveCaret(_caret - 1, shift); break;
@@ -372,10 +371,10 @@ public sealed class TextBox : Control
 		return !extend && SelectionLength > 0 && WordStops.IsAt(Text, from) ? from : WordStops.After(Text, from);
 	}
 
-	// As in WinUI, these two go from where a selection starts, and not by what is selected.
+	// As in WinUI, these two go from where a selection starts, and not by what is selected. Half a character is never left behind.
 	private void DeleteWordBefore()
 	{
-		var end = SelectionStart;
+		var end = WordStops.IsInPair(Text, SelectionStart) ? SelectionStart + 1 : SelectionStart;
 		var start = WordStops.Before(Text, end);
 		if (start < end)
 			SetTextAndCaret(Text.Remove(start, end - start), start);
@@ -383,7 +382,7 @@ public sealed class TextBox : Control
 
 	private void DeleteWordAfter()
 	{
-		var start = SelectionStart;
+		var start = WordStops.IsInPair(Text, SelectionStart) ? SelectionStart - 1 : SelectionStart;
 		var end = WordStops.After(Text, start);
 		if (end > start)
 			SetTextAndCaret(Text.Remove(start, end - start), start);
