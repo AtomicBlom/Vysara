@@ -38,14 +38,44 @@ public sealed class TextBoxWordTests
 	[Arguments("\u65E5\u672C\u8A9E \u30C6\u30B9\u30C8", "1 2 4 7")]
 	[Arguments("\u3072\u3089\u304C\u306A\u30AB\u30BF\u6F22\u5B57abc", "1 2 3 4 6 7 8 11")]
 	[Arguments("\uD55C\uAD6D\uC5B4 \uBB38\uC7A5", "4 6")]
+	[Arguments("\u30AB\u30BFabc", "2 5")]
+	[Arguments("wow!\U0001F600 x", "3 4 7 8")]
+	[Arguments("a\U0001F600b.", "1 3 4 5")]
+	[Arguments("\U0001F469\u200D\U0001F4BB x", "6 7")]
+	[Arguments("a\U0001D400b c", "5 6")]
+	[Arguments("!\u2764 \u2192", "1 3 4")]
+	[Arguments("5\u20AC 20\u00B0C", "3 5 6 7")]
+	[Arguments("cafe\u0301's e\u0301\u0301\u0301 f", "8 13 14")]
+	[Arguments("co\u00ADop 1'2", "6 9")]
+	[Arguments("", "")]
+	[Arguments("   ", "3")]
 	public void Ctrl_with_an_arrow_goes_to_the_beginning_of_the_next_word_and_back_by_the_same_ones(string text, string stops)
 	{
 		var (host, box) = With(text, 0);
-		var expected = stops.Split(' ').Select(int.Parse).ToList();
+		var expected = stops.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();
 
 		Walk(host, box, VirtualKey.Right).ShouldBe(expected);
 
-		Walk(host, box, VirtualKey.Left).ShouldBe([.. expected.SkipLast(1).Reverse(), 0]);
+		Walk(host, box, VirtualKey.Left).ShouldBe(text.Length == 0 ? [] : [.. expected.SkipLast(1).Reverse(), 0]);
+	}
+
+	[Test]
+	public void A_long_run_of_accents_is_gone_past_at_once()
+	{
+		var (host, box) = With("a" + new string('\u0301', 200_000) + " b", 0);
+		Walk(host, box, VirtualKey.Right).ShouldBe([200_002, 200_003]);
+		Walk(host, box, VirtualKey.Left).ShouldBe([200_002, 0]);
+	}
+
+	[Test]
+	public void Half_a_character_is_never_left_behind()
+	{
+		foreach (var (key, left) in ((VirtualKey, string)[])[(VirtualKey.Back, "hi  yo"), (VirtualKey.Delete, "hi yo")])
+		{
+			var (host, box) = With("hi \U0001F600 yo", 4);
+			Press(host, key, ModifierKeys.Control);
+			box.Text.ShouldBe(left, key.ToString());
+		}
 	}
 
 	[Test]
@@ -59,6 +89,19 @@ public sealed class TextBoxWordTests
 			selected.Add(box.Text.Substring(box.SelectionStart, box.SelectionLength));
 		}
 		selected.ShouldBe(["hello ", "hello big ", "hello big world", "hello big ", "hello ", ""]);
+	}
+
+	[Test]
+	public void Shift_as_well_goes_from_the_end_of_the_selection_that_the_caret_is_at()
+	{
+		var (host, box) = With("hello big world", 15);
+		var selected = new List<string>();
+		foreach (var key in (VirtualKey[])[VirtualKey.Left, VirtualKey.Left, VirtualKey.Right, VirtualKey.Right])
+		{
+			Press(host, key, ModifierKeys.Control | ModifierKeys.Shift);
+			selected.Add(box.Text.Substring(box.SelectionStart, box.SelectionLength));
+		}
+		selected.ShouldBe(["world", "big world", "world", ""]);
 	}
 
 	/// <summary>It collapses to the side that the caret goes to, and goes on from there only if that is in the middle of a word.</summary>
