@@ -574,6 +574,49 @@ public sealed class ScrollViewerTests
 		viewer.ThumbStateColor.R.ShouldBe(rest.R);
 	}
 
+	[Test]
+	public void Thumb_takes_its_brushes_from_the_resources_around_it()
+	{
+		var (rest, hover, grabbed) = (HdrColor.FromRgb(110, 84, 52), HdrColor.FromRgb(180, 140, 80), HdrColor.FromRgb(255, 200, 112));
+		var child = new Border { Width = 80f, Height = 500f };
+		var viewer = new ScrollViewer { Content = child, Width = 80f, Height = 100f };
+		var page = new ContentControl
+		{
+			Content = viewer,
+			Resources = new ResourceDictionary
+			{
+				["ScrollBarThumbFill"] = new SolidColorBrush(rest),
+				["ScrollBarThumbFillPointerOver"] = new SolidColorBrush(hover),
+				["ScrollBarThumbFillPressed"] = new SolidColorBrush(grabbed),
+			},
+		};
+		var host = new UIHost();
+		var root = host.CreateRoot(UILayer.Default).Root;
+		root.Content = page;
+		var surface = new Vector2(80f, 100f);
+		host.Tick(0.016, 0f, surface);
+		viewer.ThumbStateColor.ShouldBe(rest);
+
+		host.QueuePointer(PointerInput.Move(new Vector2(74f, 8f)));
+		host.Tick(0.016, 0f, surface);
+		viewer.ThumbStateColor.ShouldBe(hover);
+
+		host.QueuePointer(PointerInput.Press(new Vector2(74f, 8f)));
+		host.Tick(0.016, 0f, surface);
+		viewer.ThumbStateColor.ShouldBe(grabbed);
+
+		host.QueuePointer(PointerInput.Release(new Vector2(74f, 8f)));
+		host.QueuePointer(PointerInput.Move(new Vector2(10f, 50f)));
+		host.Tick(0.016, 0f, surface);
+		viewer.ThumbStateColor.ShouldBe(rest);
+
+		// Away from that page there is nothing under those keys
+		page.Content = null;
+		root.Content = viewer;
+		host.Tick(0.016, 0f, surface);
+		viewer.ThumbStateColor.ShouldNotBe(rest);
+	}
+
 	// A 300-tall block above a 40-tall text box, so the box spans 300 to 340 in the content.
 	private static (StackPanel Content, TextBox Box) BlockOverTextBox()
 	{
