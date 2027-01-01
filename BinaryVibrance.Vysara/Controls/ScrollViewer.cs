@@ -420,9 +420,30 @@ public sealed class ScrollViewer : FrameworkElement
 	// thumb's BrushTransition when on a live host, switched at once when not (so the state is observable headlessly).
 	private void UpdateThumbVisual()
 	{
-		_vThumb.Background = _draggingThumb ? ThumbActive : _thumbOver ? ThumbHover : ThumbRest;
-		_hThumb.Background = _draggingHThumb ? ThumbActive : _hThumbOver ? ThumbHover : ThumbRest;
+		PaintThumbs();
 		InvalidateArrange(); // the engaged thumb is wider
+	}
+
+	private void PaintThumbs()
+	{
+		_vThumb.Background = ThumbBrush(_draggingThumb, _thumbOver);
+		_hThumb.Background = ThumbBrush(_draggingHThumb, _hThumbOver);
+	}
+
+	// A thumb's brush for its state: what the nearest Resources up the tree has under WinUI's key for it, or else the built-in
+	// one.
+	private Brush ThumbBrush(bool grabbed, bool over) =>
+		grabbed ? FindResource("ScrollBarThumbFillPressed") as Brush ?? ThumbActive
+		: over ? FindResource("ScrollBarThumbFillPointerOver") as Brush ?? ThumbHover
+		: FindResource("ScrollBarThumbFill") as Brush ?? ThumbRest;
+
+	// The tree it has joined may have other brushes for the thumbs. They join after it does, so they show them at once rather
+	// than fade to them.
+	private protected override void OnLiveTreeChanged(bool attached)
+	{
+		base.OnLiveTreeChanged(attached);
+		if (attached)
+			PaintThumbs();
 	}
 
 	private void OnThumbEntered(object sender, RoutedEventArgs e)
